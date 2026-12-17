@@ -1,0 +1,4 @@
+a.out
+*.o
+calc_cli
+node_modules/

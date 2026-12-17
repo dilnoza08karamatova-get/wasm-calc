@@ -1,0 +1,868 @@
+<!doctype html>
+<html lang="uz">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<link rel="icon" href="data:,">
+<title>Kalkulyator · C++ / WebAssembly</title>
+<script>
+  // Mavzuni birinchi chizishdan oldin qo'yamiz (miltillash bo'lmasin): saqlangan tanlov, bo'lmasa tizim mavzusi.
+  (function () {
+    var t = null;
+    try { t = localStorage.getItem('calc.theme'); } catch (e) {}
+    if (t !== 'light' && t !== 'dark') {
+      t = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+    }
+    document.documentElement.setAttribute('data-theme', t);
+  })();
+</script>
+<style>
+  :root {
+    color-scheme: light;
+    --bg: #eeece7;
+    --bg-glow: #f7f5f1;
+    --card: #faf9f6;
+    --key: #f1efea;
+    --key-hover: #e8e5df;
+    --key-fn: #e7e4dd;
+    --text: #2d2b28;
+    --muted: #716b63;
+    --faint: #aaa49a;
+    --line: #e2ded6;
+    --accent: #628a6a;
+    --accent-hover: #587f60;
+    --accent-ink: #4b6b51;
+    --accent-soft: #dfe8dc;
+    --on-accent: #fbfdf9;
+    --ok: #5c9c67;
+    --danger: #ab4c45;
+    --shadow: 0 1px 2px rgb(60 50 40 / .06), 0 18px 40px -22px rgb(60 50 40 / .28);
+    --radius: 22px;
+    --font: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Ubuntu, Cantarell, "Noto Sans", sans-serif;
+  }
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+    --bg: #1b1a18;
+    --bg-glow: #23221f;
+    --card: #242320;
+    --key: #2d2b28;
+    --key-hover: #35332f;
+    --key-fn: #33312d;
+    --text: #e9e5de;
+    --muted: #a39c91;
+    --faint: #6d685f;
+    --line: #36332f;
+    --accent: #8db193;
+    --accent-hover: #9cbea1;
+    --accent-ink: #a9c9ae;
+    --accent-soft: #2f3b31;
+    --on-accent: #142019;
+    --ok: #86c08f;
+    --danger: #e38a80;
+    --shadow: 0 1px 2px rgb(0 0 0 / .3), 0 20px 44px -22px rgb(0 0 0 / .7);
+  }
+
+  *, *::before, *::after { box-sizing: border-box; }
+  html { height: 100%; -webkit-text-size-adjust: 100%; }
+  body {
+    margin: 0;
+    min-height: 100%;            /* height emas: tor ekranda tepasi kesilmaydi */
+    display: flex;
+    font-family: var(--font);
+    color: var(--text);
+    background-color: var(--bg);
+    background-image: radial-gradient(900px 520px at 50% -8%, var(--bg-glow), transparent 70%);
+    background-repeat: no-repeat;  /* uzun sahifada gradient takrorlanib "chok" hosil qilmasin */
+    -webkit-font-smoothing: antialiased;
+    transition: background-color .3s ease, color .3s ease;
+  }
+  button { font: inherit; color: inherit; }
+  [hidden] { display: none !important; }
+
+  /* ---------- Maket ---------- */
+  .app {
+    margin: auto;                /* xavfsiz markazlash */
+    width: 100%;
+    padding: clamp(12px, 4vw, 40px);
+    display: grid;
+    grid-template-columns: minmax(0, 380px) minmax(0, 300px);
+    justify-content: center;
+    gap: 20px;
+  }
+  .card {
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    box-shadow: var(--shadow);
+    transition: background-color .3s ease, border-color .3s ease;
+  }
+  .calc { padding: 14px 16px 14px; display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+
+  /* ---------- Yuqori panel ---------- */
+  .bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .bar-actions { display: flex; gap: 4px; }
+  .chip {
+    display: inline-flex; align-items: center; gap: 8px;
+    padding: 5px 11px 5px 10px;
+    border-radius: 999px;
+    border: 1px solid var(--line);
+    background: var(--key);
+    color: var(--muted);
+    font-size: .78rem;
+    white-space: nowrap;
+  }
+  .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--faint); transition: background-color .3s, box-shadow .3s; }
+  [data-engine="loading"] .dot { animation: pulse 1.1s ease-in-out infinite; }
+  [data-engine="ready"] .dot { background: var(--ok); box-shadow: 0 0 0 3px rgb(92 156 103 / .2); }
+  [data-engine="error"] .chip { color: var(--danger); }
+  [data-engine="error"] .dot { background: var(--danger); }
+  @keyframes pulse { 50% { opacity: .3; } }
+
+  .icon-btn {
+    display: inline-grid; place-items: center;
+    width: 34px; height: 34px;
+    border: 0; border-radius: 10px;
+    background: transparent;
+    color: var(--muted);
+    cursor: pointer;
+    transition: background-color .15s, color .15s;
+  }
+  .icon-btn:hover { background: var(--key); color: var(--text); }
+  .icon-btn svg { width: 18px; height: 18px; }
+  .history-toggle { display: none; }
+  .history-toggle[aria-expanded="true"] { background: var(--accent-soft); color: var(--accent-ink); }
+  [data-theme="dark"] .icon-moon, [data-theme="light"] .icon-sun { display: none; }
+
+  /* ---------- Ekran ---------- */
+  .display { padding: 6px 4px 0; display: flex; flex-direction: column; }
+  .prev {
+    min-height: 1.35em;
+    font-size: .9rem;
+    color: var(--muted);
+    text-align: right;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    font-variant-numeric: tabular-nums;
+  }
+  .expr {
+    width: 100%;
+    height: 60px;                /* balandlik qat'iy: shrift kichrayganda maket sakramaydi */
+    padding: 0;
+    border: 0; outline: 0;
+    background: transparent;
+    color: var(--text);
+    caret-color: var(--accent);
+    font: inherit;
+    font-size: 44px;
+    font-weight: 400;
+    letter-spacing: -.01em;
+    font-variant-numeric: tabular-nums;
+    text-align: right;
+    transition: font-size .18s ease, color .2s ease;
+  }
+  .expr::placeholder { color: var(--faint); }
+  .expr::selection { background: var(--accent-soft); }
+  .expr.shake { animation: shake .42s cubic-bezier(.36, .07, .19, .97) both; }
+  .expr.pop { animation: pop .26s ease-out both; }
+  @keyframes shake {
+    10%, 90% { transform: translateX(-1px); }
+    20%, 80% { transform: translateX(3px); }
+    30%, 50%, 70% { transform: translateX(-5px); }
+    40%, 60% { transform: translateX(5px); }
+  }
+  @keyframes pop { from { opacity: .35; transform: translateY(5px); } }
+
+  /* Jonli natija va xato bir joyda: 2 qatorlik joy oldindan ajratilgan */
+  .out { position: relative; min-height: 2.45rem; }
+  .preview, .message {
+    position: absolute; inset: 0 0 auto 0;
+    text-align: right;
+    opacity: 0;
+    transform: translateY(-3px);
+    transition: opacity .2s ease, transform .2s ease;
+  }
+  .preview.show, .message.show { opacity: 1; transform: none; }
+  .preview {
+    font-size: 1.2rem; line-height: 1.5;
+    color: var(--muted);
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    font-variant-numeric: tabular-nums;
+  }
+  .message {
+    font-size: .88rem; line-height: 1.38;
+    color: var(--danger);
+    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+  }
+
+  /* ---------- Tugmalar ---------- */
+  .keys { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+  .k {
+    height: 58px;
+    border: 0; border-radius: 16px;
+    background: var(--key);
+    color: var(--text);
+    font-size: 1.3rem;
+    cursor: pointer;
+    user-select: none; -webkit-user-select: none;
+    -webkit-tap-highlight-color: transparent;
+    touch-action: manipulation;
+    transition: background-color .15s ease, transform .12s ease, color .15s ease, opacity .3s ease;
+  }
+  .k:hover { background: var(--key-hover); }
+  .k:active, .k.flash { transform: scale(.95); background: var(--key-hover); }
+  .k.fn { background: var(--key-fn); font-size: 1.15rem; }
+  .k.fn:hover, .k.fn:active, .k.fn.flash { background: var(--key-hover); }
+  .k.op { color: var(--accent-ink); font-size: 1.45rem; }
+  .k.op:active, .k.op.flash { background: var(--accent-soft); }
+  .k.eq { grid-column: 1 / -1; height: 54px; background: var(--accent); color: var(--on-accent); font-size: 1.5rem; }
+  .k.eq:hover { background: var(--accent-hover); }
+  .k.eq:active, .k.eq.flash { background: var(--accent-hover); }
+  .k:disabled { opacity: .45; cursor: default; transform: none; }
+  .k:focus-visible, .icon-btn:focus-visible, .text-btn:focus-visible, .h-item button:focus-visible {
+    outline: 2px solid var(--accent); outline-offset: 2px;
+  }
+  .hint { margin: 0; text-align: center; font-size: .76rem; color: var(--muted); }
+
+  /* ---------- Tarix paneli ---------- */
+  .history { position: relative; min-width: 0; }
+  .history-clip { position: absolute; inset: 0; display: flex; }
+  .history-inner { flex: 1; min-height: 0; display: flex; flex-direction: column; padding: 12px 8px 8px; }
+  .history-head { display: flex; align-items: center; justify-content: space-between; padding: 0 4px 8px 8px; }
+  .history-head h2 { margin: 0; font-size: .78rem; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+  .text-btn {
+    padding: 6px 10px; border: 0; border-radius: 9px;
+    background: transparent; color: var(--muted);
+    font-size: .8rem; cursor: pointer;
+    transition: background-color .15s, color .15s;
+  }
+  .text-btn:hover:not(:disabled) { background: var(--key); color: var(--text); }
+  .text-btn:disabled { opacity: .4; cursor: default; }
+  .history-list {
+    flex: 1; min-height: 0;
+    margin: 0; padding: 0 2px 2px 0;
+    list-style: none;
+    overflow-y: auto;
+    scrollbar-width: thin;
+    scrollbar-color: var(--line) transparent;
+  }
+  .h-item {
+    display: flex; flex-direction: column; align-items: flex-end;
+    padding: 6px 4px;
+    border-radius: 12px;
+    transition: background-color .2s ease;
+  }
+  .h-item + .h-item { margin-top: 2px; }
+  .h-item.is-current { background: var(--accent-soft); }
+  .h-item.enter { animation: enter .3s ease-out both; }
+  @keyframes enter { from { opacity: 0; transform: translateY(-8px); } }
+  .h-item button {
+    max-width: 100%;
+    padding: 2px 8px;
+    border: 0; border-radius: 7px;
+    background: transparent;
+    text-align: right;
+    overflow-wrap: anywhere;
+    font-variant-numeric: tabular-nums;
+    cursor: pointer;
+    transition: background-color .15s, color .15s;
+  }
+  .h-expr { font-size: .86rem; color: var(--muted); }
+  .h-res { font-size: 1.12rem; color: var(--text); }
+  .h-item button:hover { background: var(--key-hover); color: var(--text); }
+  .empty { margin: auto; padding: 24px 16px; max-width: 220px; text-align: center; font-size: .86rem; line-height: 1.5; color: var(--muted); }
+
+  /* ---------- Tor ekran: tarix pastga ochiladigan panel ---------- */
+  @media (max-width: 720px) {
+    .app { grid-template-columns: minmax(0, 420px); gap: 12px; }
+    .history-toggle { display: inline-grid; }
+    .history {
+      display: grid;
+      grid-template-rows: 0fr;
+      opacity: 0;
+      visibility: hidden;
+      transition: grid-template-rows .3s ease, opacity .25s ease, visibility 0s linear .3s;
+    }
+    .history.open { grid-template-rows: 1fr; opacity: 1; visibility: visible; transition-delay: 0s; }
+    .history-clip { position: static; min-height: 0; overflow: hidden; }
+    .history-inner { box-shadow: none; }
+    .history-list { max-height: min(48vh, 360px); }
+    .empty { padding: 16px; }
+  }
+  @media (max-width: 400px) {
+    .calc { padding: 12px 12px 12px; }
+    .keys { gap: 8px; }
+    .k { height: 56px; }
+  }
+  @media (hover: none) and (pointer: coarse) { .hint { display: none; } }
+
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+      animation-duration: 1ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 1ms !important;
+      transition-delay: 0s !important;
+      scroll-behavior: auto !important;
+    }
+  }
+</style>
+</head>
+<body data-engine="loading">
+<main class="app">
+  <section class="calc card" aria-label="Kalkulyator">
+    <header class="bar">
+      <span class="chip" role="status"><span class="dot"></span><span id="statusText">Wasm yuklanmoqda…</span></span>
+      <div class="bar-actions">
+        <button type="button" class="icon-btn history-toggle" id="historyToggle" aria-expanded="false" aria-controls="history" title="Tarix" aria-label="Tarixni ko'rsatish">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 12a8.5 8.5 0 1 0 2.6-6.1"/><path d="M3.5 4.5v4h4"/><path d="M12 7.5V12l3 2"/></svg>
+        </button>
+        <button type="button" class="icon-btn" id="themeToggle" title="Mavzuni almashtirish" aria-label="Mavzuni almashtirish">
+          <svg class="icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5Z"/></svg>
+          <svg class="icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M4.6 4.6l1.4 1.4M18 18l1.4 1.4M2.5 12h2M19.5 12h2M4.6 19.4 6 18M18 6l1.4-1.4"/></svg>
+        </button>
+      </div>
+    </header>
+
+    <div class="display" id="display">
+      <div class="prev" id="prev"></div>
+      <input class="expr" id="expr" type="text" inputmode="none" placeholder="0"
+             autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"
+             aria-label="Ifoda" aria-describedby="message">
+      <div class="out">
+        <div class="preview" id="preview" aria-hidden="true"></div>
+        <div class="message" id="message" role="alert"></div>
+      </div>
+    </div>
+
+    <div class="keys" id="keys">
+      <button type="button" class="k fn" data-action="clear" data-key="Escape" aria-label="Hammasini tozalash" disabled>AC</button>
+      <button type="button" class="k fn" data-action="back" data-key="Backspace" aria-label="Oxirgi belgini o'chirish" disabled>⌫</button>
+      <button type="button" class="k fn" data-insert="(" data-key="(" disabled>(</button>
+      <button type="button" class="k fn" data-insert=")" data-key=")" disabled>)</button>
+      <button type="button" class="k" data-insert="7" data-key="7" disabled>7</button>
+      <button type="button" class="k" data-insert="8" data-key="8" disabled>8</button>
+      <button type="button" class="k" data-insert="9" data-key="9" disabled>9</button>
+      <button type="button" class="k op" data-insert="/" data-key="/" aria-label="Bo'lish" disabled>÷</button>
+      <button type="button" class="k" data-insert="4" data-key="4" disabled>4</button>
+      <button type="button" class="k" data-insert="5" data-key="5" disabled>5</button>
+      <button type="button" class="k" data-insert="6" data-key="6" disabled>6</button>
+      <button type="button" class="k op" data-insert="*" data-key="*" aria-label="Ko'paytirish" disabled>×</button>
+      <button type="button" class="k" data-insert="1" data-key="1" disabled>1</button>
+      <button type="button" class="k" data-insert="2" data-key="2" disabled>2</button>
+      <button type="button" class="k" data-insert="3" data-key="3" disabled>3</button>
+      <button type="button" class="k op" data-insert="-" data-key="-" aria-label="Ayirish" disabled>−</button>
+      <button type="button" class="k" data-insert="0" data-key="0" disabled>0</button>
+      <button type="button" class="k" data-insert="." data-key="." aria-label="O'nli nuqta" disabled>.</button>
+      <button type="button" class="k op" data-insert="^" data-key="^" aria-label="Daraja" disabled>^</button>
+      <button type="button" class="k op" data-insert="+" data-key="+" aria-label="Qo'shish" disabled>+</button>
+      <button type="button" class="k eq" data-action="equals" data-key="=" aria-label="Hisoblash" disabled>=</button>
+    </div>
+
+    <p class="hint">Enter hisoblash · Esc tozalash · ↑ ↓ oldingi misollar</p>
+  </section>
+
+  <aside class="history" id="history" aria-label="Tarix">
+    <div class="history-clip">
+      <div class="history-inner card">
+        <div class="history-head">
+          <h2>Tarix</h2>
+          <button type="button" class="text-btn" id="historyClear">Tozalash</button>
+        </div>
+        <p class="empty" id="historyEmpty">Hali hisob-kitob yo'q. Natijalar shu yerda paydo bo'ladi.</p>
+        <ol class="history-list" id="historyList"></ol>
+      </div>
+    </div>
+  </aside>
+</main>
+
+<script>
+  // Interfeys mantig'i. Hisoblashning o'zi C++ (WebAssembly) da: evaluate(expr) -> JSON.
+  var CalcUI = (function () {
+    'use strict';
+
+    var THEME_KEY = 'calc.theme';
+    var HISTORY_KEY = 'calc.history.v1';
+    var MAX_HISTORY = 50;
+    var MAX_SEND = 2048;           // C++ 1000 belgidan uzunini o'zi rad etadi; Wasm stekini himoya qilamiz
+    var FONT_MAX = 44, FONT_MIN = 20;
+
+    var $ = function (id) { return document.getElementById(id); };
+    var root = document.documentElement;
+    var body = document.body;
+    var input = $('expr');
+    var prevEl = $('prev');
+    var previewEl = $('preview');
+    var messageEl = $('message');
+    var statusText = $('statusText');
+    var keysEl = $('keys');
+    var listEl = $('historyList');
+    var emptyEl = $('historyEmpty');
+    var clearBtn = $('historyClear');
+    var historyPanel = $('history');
+    var historyToggle = $('historyToggle');
+    var themeToggle = $('themeToggle');
+
+    var engine = null;             // Module.cwrap('evaluate', ...) natijasi
+    var failed = false;
+    var justEvaluated = false;     // "=" dan keyin: operator davom ettiradi, raqam yangi misol boshlaydi
+    var histIndex = -1;            // ↑/↓ uchun: -1 = qoralama
+    var draft = '';
+    var history = [];
+    var reduceMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+    // ---------- localStorage (har doim try/catch ichida) ----------
+    function load(key) { try { return localStorage.getItem(key); } catch (e) { return null; } }
+    function save(key, value) { try { localStorage.setItem(key, value); } catch (e) {} }
+
+    // ---------- Kirishni normallashtirish (1 belgi -> 1 belgi, pos buzilmaydi) ----------
+    var NORMAL = {
+      '×': '*', '✕': '*', '✖': '*', '·': '*', '⋅': '*',
+      '÷': '/', ':': '/',
+      '−': '-', '–': '-', '—': '-',
+      ',': '.',
+      '\u00A0': ' ', '\u2009': ' ', '\u202F': ' '
+    };
+    var NORMAL_RE = /[×✕✖·⋅÷:−–—,\u00A0\u2009\u202F]/g;
+    function normalize(s) { return s.replace(NORMAL_RE, function (c) { return NORMAL[c]; }); }
+
+    var STARTS_NEW = /^[0-9.()]$/;           // natijadan keyin yangi misol boshlaydi
+    var CONTINUES = /^[-+*\/^]$/;            // natijadan keyin davom ettiradi
+    var TYPABLE = /^[0-9.()+\-*\/^]$/;
+    var PLAIN_NUMBER = /^\s*[+-]?(\d+\.?\d*|\.\d+)(e[+-]?\d+)?\s*$/i;
+
+    // Ifoda haqiqatan hisoblashni talab qiladimi (oddiy son emasmi)?
+    function needsCalc(expr) { return expr.trim() !== '' && !PLAIN_NUMBER.test(expr); }
+
+    // C++ ga yuborish: JSON javobni obyektga aylantiradi.
+    function run(expr) {
+      try {
+        return JSON.parse(engine(expr.length > MAX_SEND ? expr.slice(0, MAX_SEND) : expr));
+      } catch (err) {
+        return { ok: false, error: 'Ichki xato: ' + (err && err.message || err), pos: 0 };
+      }
+    }
+
+    // ---------- Ekran ----------
+    var measureCtx = document.createElement('canvas').getContext('2d');
+    function fitFont() {
+      var cs = getComputedStyle(input);
+      var avail = input.clientWidth;
+      if (!avail || !measureCtx) return;
+      var max = window.innerWidth <= 400 ? FONT_MAX - 4 : FONT_MAX;
+      measureCtx.font = cs.fontWeight + ' ' + max + 'px ' + cs.fontFamily;
+      var width = measureCtx.measureText(input.value || input.placeholder).width * 1.04;
+      var size = width > avail ? Math.max(FONT_MIN, Math.floor(max * avail / width)) : max;
+      input.style.fontSize = size + 'px';
+    }
+
+    function setPreview(text) {
+      if (text) previewEl.textContent = text;
+      previewEl.classList.toggle('show', !!text);   // matn qoladi, faqat yumshoq so'nadi
+    }
+
+    function updatePreview() {
+      if (!engine || !needsCalc(input.value)) return setPreview('');
+      var r = run(input.value);
+      setPreview(r.ok ? '= ' + r.result : '');
+    }
+
+    function clearError() {
+      if (!messageEl.classList.contains('show')) return;
+      messageEl.classList.remove('show');
+      messageEl.textContent = '';
+    }
+
+    function showMessage(text) {
+      setPreview('');
+      messageEl.textContent = text;
+      messageEl.classList.add('show');
+    }
+
+    function replay(el, cls) {
+      el.classList.remove(cls);
+      void el.offsetWidth;            // animatsiyani qayta boshlash
+      el.classList.add(cls);
+    }
+
+    // Inputda bir vaqtda faqat bitta animatsiya: aks holda bekor qilingan 'shake' keyin qayta o'ynaydi.
+    function animateInput(cls) {
+      input.classList.remove('shake', 'pop');
+      replay(input, cls);
+    }
+
+    function showError(text, pos) {
+      showMessage(text);
+      var p = Math.max(0, Math.min(pos | 0, input.value.length));
+      focusInput();
+      input.setSelectionRange(p, p);
+      animateInput('shake');
+    }
+
+    function focusInput() {
+      if (document.activeElement !== input) input.focus({ preventScroll: true });
+    }
+
+    function caretToEnd() {
+      var n = input.value.length;
+      input.setSelectionRange(n, n);
+      input.scrollLeft = input.scrollWidth;
+    }
+
+    // Foydalanuvchi matnni o'zgartirganidan keyin.
+    function onEdited() {
+      justEvaluated = false;
+      histIndex = -1;
+      markCurrent();
+      clearError();
+      updatePreview();
+      fitFont();
+    }
+
+    // Dastur qiymatni o'rnatganda (tarix, natija).
+    function setValue(value) {
+      input.value = value;
+      justEvaluated = false;
+      caretToEnd();
+      clearError();
+      updatePreview();
+      fitFont();
+    }
+
+    // ---------- Amallar ----------
+    function prepareAfterResult(ch) {
+      if (!justEvaluated) return;
+      if (STARTS_NEW.test(ch)) input.value = '';
+      else if (CONTINUES.test(ch)) caretToEnd();
+    }
+
+    function insertText(text) {
+      prepareAfterResult(text.charAt(0));
+      input.setRangeText(text, input.selectionStart, input.selectionEnd, 'end');
+      if (input.selectionEnd === input.value.length) input.scrollLeft = input.scrollWidth;
+      onEdited();
+    }
+
+    function backspace() {
+      var s = input.selectionStart, e = input.selectionEnd;
+      if (s === e) {
+        if (s === 0) return;
+        s -= 1;
+      }
+      input.setRangeText('', s, e, 'end');
+      onEdited();
+    }
+
+    function clearAll() {
+      input.value = '';
+      prevEl.textContent = '';
+      draft = '';
+      onEdited();
+    }
+
+    function calculate() {
+      if (!engine) return;
+      var expr = input.value.trim();
+      if (!expr) return;
+      var r = run(input.value);
+      if (!r.ok) return showError(r.error, r.pos);
+      if (needsCalc(expr)) {
+        addHistory(expr, r.result);
+        prevEl.textContent = expr + ' =';
+      }
+      histIndex = -1;
+      draft = '';
+      markCurrent();
+      setValue(r.result);
+      justEvaluated = true;
+      animateInput('pop');
+    }
+
+    // ↑ (dir=1) eskiroq, ↓ (dir=-1) yangiroq; -1 indeks — saqlangan qoralama.
+    function recall(dir) {
+      var next = histIndex + dir;
+      if (!history.length || next < -1 || next >= history.length) return;
+      if (histIndex === -1) draft = input.value;
+      histIndex = next;
+      setValue(next === -1 ? draft : history[next].expr);
+      markCurrent();
+    }
+
+    // ---------- Tarix ----------
+    function loadHistory() {
+      try {
+        var data = JSON.parse(load(HISTORY_KEY) || '[]');
+        if (!Array.isArray(data)) return [];
+        return data.filter(function (h) {
+          return h && typeof h.expr === 'string' && typeof h.result === 'string';
+        }).slice(0, MAX_HISTORY);
+      } catch (e) {
+        return [];
+      }
+    }
+
+    function saveHistory() { save(HISTORY_KEY, JSON.stringify(history)); }
+
+    function renderHistory(animateFirst) {
+      listEl.textContent = '';
+      history.forEach(function (h, i) {
+        var li = document.createElement('li');
+        li.className = 'h-item' + (animateFirst && i === 0 ? ' enter' : '');
+        li.dataset.index = String(i);
+
+        var exprBtn = document.createElement('button');
+        exprBtn.type = 'button';
+        exprBtn.className = 'h-expr';
+        exprBtn.dataset.role = 'expr';
+        exprBtn.title = 'Ifodani qaytarish';
+        exprBtn.textContent = h.expr;            // faqat textContent: innerHTML yo'q
+
+        var resBtn = document.createElement('button');
+        resBtn.type = 'button';
+        resBtn.className = 'h-res';
+        resBtn.dataset.role = 'result';
+        resBtn.title = "Natijani kursor joyiga qo'shish";
+        resBtn.textContent = '= ' + h.result;
+
+        li.appendChild(exprBtn);
+        li.appendChild(resBtn);
+        listEl.appendChild(li);
+      });
+      var empty = history.length === 0;
+      emptyEl.hidden = !empty;
+      listEl.hidden = empty;
+      clearBtn.disabled = empty;
+      markCurrent();
+    }
+
+    // ↑/↓ da tanlangan yozuvni belgilaydi va faqat ro'yxat ichida aylantiradi (sahifa sakramaydi).
+    function markCurrent() {
+      var items = listEl.children;
+      for (var i = 0; i < items.length; i++) {
+        var on = i === histIndex;
+        items[i].classList.toggle('is-current', on);
+        if (!on) continue;
+        var lr = listEl.getBoundingClientRect(), ir = items[i].getBoundingClientRect();
+        if (ir.top < lr.top) listEl.scrollTop += ir.top - lr.top;
+        else if (ir.bottom > lr.bottom) listEl.scrollTop += ir.bottom - lr.bottom;
+      }
+    }
+
+    function addHistory(expr, result) {
+      var top = history[0];
+      if (top && top.expr === expr && top.result === result) return;   // ketma-ket takrorni qo'shmaymiz
+      history.unshift({ expr: expr, result: result });
+      if (history.length > MAX_HISTORY) history.length = MAX_HISTORY;
+      saveHistory();
+      renderHistory(true);
+    }
+
+    // ---------- Mavzu ----------
+    function applyTheme(theme) {
+      root.setAttribute('data-theme', theme);
+      var label = theme === 'dark' ? "Yorug' mavzuga o'tish" : "Qorong'i mavzuga o'tish";
+      themeToggle.title = label;
+      themeToggle.setAttribute('aria-label', label);
+    }
+
+    // ---------- Klaviatura ----------
+    var keyButtons = {};
+    Array.prototype.forEach.call(keysEl.querySelectorAll('[data-key]'), function (b) {
+      keyButtons[b.getAttribute('data-key')] = b;
+    });
+
+    function flashKey(key) {
+      var btn = keyButtons[key === 'Enter' ? '=' : key.length === 1 ? normalize(key) : key];
+      if (!btn || btn.disabled) return;
+      replay(btn, 'flash');
+      clearTimeout(btn._flashTimer);
+      btn._flashTimer = setTimeout(function () { btn.classList.remove('flash'); }, 140);
+    }
+
+    var COMMANDS = { Enter: 'equals', '=': 'equals', Escape: 'clear', ArrowUp: 'older', ArrowDown: 'newer', Backspace: 'back' };
+
+    function runCommand(cmd) {
+      if (cmd === 'equals') calculate();
+      else if (cmd === 'clear') clearAll();
+      else if (cmd === 'older') recall(1);
+      else if (cmd === 'newer') recall(-1);
+      else if (cmd === 'back') backspace();
+    }
+
+    function skipKey(e) { return e.isComposing || e.metaKey || (e.ctrlKey && !e.altKey); }
+
+    function onInputKeydown(e) {
+      if (skipKey(e)) return;
+      flashKey(e.key);
+      var cmd = COMMANDS[e.key];
+      if (cmd && cmd !== 'back') {           // Backspace'ni brauzer o'zi bajaradi
+        e.preventDefault();
+        runCommand(cmd);
+      } else if (/^(ArrowLeft|ArrowRight|Home|End)$/.test(e.key)) {
+        justEvaluated = false;               // kursor qo'lda siljitildi: natijani tahrirlash
+      } else if (e.key.length === 1) {
+        prepareAfterResult(normalize(e.key));
+      }
+    }
+
+    // Fokus inputda bo'lmasa ham (masalan fon bosilganda) yozish ishlasin.
+    function onDocumentKeydown(e) {
+      if (e.target === input || e.defaultPrevented || skipKey(e) || !engine) return;
+      if (e.target.closest && e.target.closest('button, a, input, textarea, select') &&
+          (e.key === 'Enter' || e.key === ' ' || e.key === 'Tab')) return;
+      var cmd = COMMANDS[e.key];
+      var ch = e.key.length === 1 ? normalize(e.key) : '';
+      if (!cmd && !TYPABLE.test(ch)) return;
+      e.preventDefault();
+      flashKey(e.key);
+      focusInput();
+      if (cmd) runCommand(cmd); else insertText(ch);
+    }
+
+    // ---------- Hodisalar ----------
+    // Tugma bosilganda fokus inputda qoladi (kursor joyi yo'qolmaydi).
+    document.addEventListener('mousedown', function (e) {
+      if (e.target.closest && e.target.closest('button')) e.preventDefault();
+    });
+    document.addEventListener('keydown', onDocumentKeydown);
+
+    input.addEventListener('keydown', onInputKeydown);
+    input.addEventListener('input', function () {
+      var v = input.value, n = normalize(v);
+      if (n !== v) {
+        var s = input.selectionStart, end = input.selectionEnd, dir = input.selectionDirection;
+        input.value = n;
+        input.setSelectionRange(s, end, dir);
+      }
+      onEdited();
+    });
+    input.addEventListener('click', function () {
+      if (input.selectionStart !== input.value.length) justEvaluated = false;
+    });
+    var endAnimation = function (e) { input.classList.remove(e.animationName); };
+    input.addEventListener('animationend', endAnimation);
+    input.addEventListener('animationcancel', endAnimation);
+
+    keysEl.addEventListener('click', function (e) {
+      var b = e.target.closest('button');
+      if (!b || b.disabled) return;
+      if (e.detail > 0) focusInput();      // sichqoncha/teginish; klaviatura bilan bosilsa fokus tugmada qoladi
+      var action = b.getAttribute('data-action');
+      if (action) runCommand(action);
+      else insertText(b.getAttribute('data-insert'));
+    });
+
+    listEl.addEventListener('click', function (e) {
+      var b = e.target.closest('button');
+      if (!b) return;
+      var h = history[Number(b.closest('li').dataset.index)];
+      if (!h) return;
+      if (e.detail > 0) focusInput();
+      if (b.dataset.role === 'expr') {
+        histIndex = -1;
+        draft = '';
+        setValue(h.expr);
+        markCurrent();
+      } else {
+        insertText(h.result.charAt(0) === '-' ? '(' + h.result + ')' : h.result);
+      }
+    });
+
+    clearBtn.addEventListener('click', function () {
+      history = [];
+      histIndex = -1;
+      saveHistory();
+      renderHistory(false);
+    });
+
+    historyToggle.addEventListener('click', function () {
+      var open = !historyPanel.classList.contains('open');
+      historyPanel.classList.toggle('open', open);
+      historyToggle.setAttribute('aria-expanded', String(open));
+      historyToggle.setAttribute('aria-label', open ? 'Tarixni yashirish' : "Tarixni ko'rsatish");
+      if (open) {
+        setTimeout(function () {
+          historyPanel.scrollIntoView({ block: 'nearest', behavior: reduceMotion ? 'auto' : 'smooth' });
+        }, 300);
+      }
+    });
+
+    themeToggle.addEventListener('click', function () {
+      var next = root.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+      applyTheme(next);
+      save(THEME_KEY, next);
+    });
+
+    if (window.matchMedia) {
+      var mq = window.matchMedia('(prefers-color-scheme: dark)');
+      var onSystemTheme = function (e) {
+        var saved = load(THEME_KEY);
+        if (saved !== 'light' && saved !== 'dark') applyTheme(e.matches ? 'dark' : 'light');
+      };
+      if (mq.addEventListener) mq.addEventListener('change', onSystemTheme);
+      else if (mq.addListener) mq.addListener(onSystemTheme);
+    }
+
+    var resizeFrame = 0;
+    window.addEventListener('resize', function () {
+      cancelAnimationFrame(resizeFrame);
+      resizeFrame = requestAnimationFrame(fitFont);
+    });
+
+    // ---------- Boshlang'ich holat ----------
+    applyTheme(root.getAttribute('data-theme') === 'dark' ? 'dark' : 'light');
+    history = loadHistory();
+    renderHistory(false);
+    fitFont();
+
+    var loadTimer = setTimeout(function () {
+      if (!engine && !failed) fail("vaqt tugadi (20 soniya)");
+    }, 20000);
+
+    function setKeysDisabled(disabled) {
+      Array.prototype.forEach.call(keysEl.querySelectorAll('button'), function (b) { b.disabled = disabled; });
+    }
+
+    function ready(evaluateFn) {
+      if (failed) return;
+      clearTimeout(loadTimer);
+      engine = evaluateFn;
+      body.setAttribute('data-engine', 'ready');
+      statusText.textContent = 'C++ dvigatel tayyor';
+      setKeysDisabled(false);
+      updatePreview();
+      fitFont();
+      focusInput();
+    }
+
+    function fail(reason) {
+      if (failed) return;
+      failed = true;
+      engine = null;
+      clearTimeout(loadTimer);
+      body.setAttribute('data-engine', 'error');
+      statusText.textContent = 'Wasm yuklanmadi';
+      setKeysDisabled(true);
+      var detail = reason ? String(reason && reason.message || reason).slice(0, 160) : '';
+      showMessage("C++ dvigatelini yuklab bo'lmadi" + (detail ? ': ' + detail : '') + '. Sahifani yangilab ko\'ring.');
+    }
+
+    return { ready: ready, fail: fail };
+  })();
+
+  // Emscripten shu obyektni o'qiydi: Wasm tayyor bo'lganda C++ funksiyasini ulaymiz.
+  var Module = {
+    onRuntimeInitialized: function () {
+      try {
+        CalcUI.ready(Module.cwrap('evaluate', 'string', ['string']));
+      } catch (e) {
+        CalcUI.fail(e);
+      }
+    },
+    onAbort: function (what) { CalcUI.fail(what); }
+  };
+</script>
+<script id="mainScript">
+var Module=typeof Module!=="undefined"?Module:{};var _scriptName=globalThis.document?URL.createObjectURL(new Blob([document.getElementById("mainScript").textContent],{type:"text/javascript"})):void 0;if(true){try{new URL(".",_scriptName).href}catch{}0}console.log.bind(console);var err=console.error.bind(console);var ABORT=false;class EmscriptenEH{}class CppException extends EmscriptenEH{constructor(excPtr){super();this.excPtr=excPtr}}function binaryDecode(bin){for(var c,i=0,l=bin.length,o=new Uint8Array(l);i<l;++i){c=bin.charCodeAt(i);o[i]=~c>>8&c}return o}function updateMemoryViews(){var b=wasmMemory.buffer;HEAP8=new Int8Array(b);HEAPU8=new Uint8Array(b);HEAPU32=new Uint32Array(b)}function preRun(){var preRun=Module["preRun"];if(preRun){if(typeof preRun==="function")preRun=[preRun];onPreRuns.push(...preRun)}callRuntimeCallbacks(onPreRuns)}function initRuntime(){0}function postRun(){var postRun=Module["postRun"];if(postRun){if(typeof postRun==="function")postRun=[postRun];onPostRuns.push(...postRun)}callRuntimeCallbacks(onPostRuns)}function abort(what){Module["onAbort"]?.(what);what=`Aborted(${what})`;err(what);ABORT=true;what+=". Build with -sASSERTIONS for more info.";throw new WebAssembly.RuntimeError(what)}var wasmBinaryFile;function findWasmBinary(){return binaryDecode(' asm   Ð `` ``` ` ` `  ` `~~~~ `|` `~~ ` `||`~``|`||`||`||`|`~~~ `~``~`|`~~~~`~~~`| `~~|` ®env\ninvoke_vii envinvoke_iiii env\ninvoke_iii env__cxa_throw envinvoke_viii env__cxa_find_matching_catch_4 env	invoke_vi envinvoke_viiii envinvoke_v env	invoke_ii env	invoke_di env\ninvoke_ddi envllvm_eh_typeid_for  env__cxa_begin_catch  env__cxa_end_catch env__cxa_find_matching_catch_2 \renv__cxa_find_matching_catch_3  env__resumeException env	_abort_js envemscripten_resize_heap  |{  \n\n\n\n  \n	  					            \rp::AÀ×A  A AÝÎ Úmemory __wasm_call_ctors evaluate __indirect_function_table setThrew E_emscripten_tempret_set F_emscripten_stack_restore _emscripten_stack_alloc emscripten_stack_get_current "__cxa_increment_exception_refcount q"__cxa_decrement_exception_refcount r__cxa_can_catch __cxa_get_exception_ptr __rodata_start__rodata_end	J A9ib]Xfd^eca"w$%gABCYnuv0swyxx{~yyy\ní{ Ìg~|# A°k"$ @AüÎ -  Aq\r @AüÎ -  A AýÎ -  "AG@ Aq\rAýÎ A:   AGAñ\rA s E\r AðÎ B 7 AøÎ A 6 AüÎ A;  @@@@@@@@@@@  A«  " /"A÷ÿÿÿI@@ A\nM@  : O AÄ j! Aøÿÿÿq"	AjX!  	Aøÿÿÿk6L  6H  6D @    ü\n  A !   jA :   (H" , O" A H""E@ A 6X B 7PA Av!	 (D" AÄ j !A !@@   j,  A@N@ AèO\r Aj!   Aj" G\rAo!	A¼Ï A 6 A AÜ jAè A¼Ï ( !A¼Ï A 6 @ AG@A¼Ï A 6 A AÜ jA Aä!A¼Ï ( !A¼Ï A 6 @@ AG@  (6  ) 7 B 7  A 6A¼Ï A 6 A AjA!A¼Ï ( !A¼Ï A 6 A! AG@ 	 (6 	 ) 7  B 7  A 6 	  6A¼Ï A 6 A 	A¬AA¼Ï ( ! A¼Ï A 6 A !  AG\rA¬A !#! , A H@ ( (V , gA H\rA¬A !#! , gA N\rA! (d (\\V \r\rA¬A !#! 	p  A 6X B 7P   A H"!A !A !@@@@@@  AÄ j 	Aq" j"-  "A	k" AMA A  tAqE@@ A.G@ A0kAÿqA	K\rA !	 ! A !@@   j"-  A0kAÿqA\nO@ -  A.G\r 	 -  "A.Fj!	  A.Gj!  Aj"  G\r  E 	AKr!	 !  E 	AKr!	 -  Aå G@ -  AÅ G\r@  Aj" O\r   j"-  A+G@ -  A-G\r  Aj!A!  I@  k!A ! @@  j-  A0kAÿqA	K\r Aj!  Aj"  G\r  ! !   E 	r!  O\r  j" -  A0kAÿqA\nO@  -  A.G\rA!	  Aj" F@ ! @   j"-  A0kAÿqA\nO@ -  A.G\r  Aj"  G\r  !  A(k" Aÿq"A7O\rB¯   ­§AqE\r  6  B 7  - Ð6   Alj" 6| (X!  AÐ j6  Aj6  Aü j6   G@   ) 7   )7   )7   AjA¼Ï A 6 A AjA¼Ï ( ! A¼Ï A 6   AF\r (| (P"kAm"6T Aj!A¬A Ao! A !A " AÄ j"	( " 	 	, A Hj,  "A N\r A Aÿq"Aàq"AÀF\r  AðqAàF@A!AA AøqAðG\rA" j 	( 	, " A H"K"@A  A   	  j, "A@N AÀG A¿LqE\r    	 A H j"	, "A¿Jr@A  A@NA  	, A@N!A¼Ï A 6 A Aj AÄ j  A¼Ï ( !A¼Ï A 6 @ AG@A¼Ï A 6 A AjA A!A¼Ï ( !A¼Ï A 6 @@ AG@  (6  ) 7 B 7  A 6A¼Ï A 6 A AjA³!A¼Ï ( !A¼Ï A 6 A!	 AG@   (6   ) 7  B 7  A 6   6A¼Ï A 6 A  A¬AA¼Ï ( !A¼Ï A 6 A !	 AG\rA¬A !#! , A H@ ( (V , A H\rA¬A !#! , A N\rA!	 ( (V 	\rA¬A !#!  p !  !	@  k"   k"  I"A÷ÿÿÿO@A¼Ï A 6 A	A¼Ï ( ! A¼Ï A 6   AF\r@ A\nM@  :  Aj!A¼Ï A 6 A\n AøÿÿÿqAj"	!A¼Ï ( !A¼Ï A 6  AF\r  6  6  Axr6 @   ü\n    jA :   	Aq@Ao! A¼Ï A 6 A Að jA AjA¼Ï ( !A¼Ï A 6 A!	 AF\rA¼Ï A 6 A Að jA³!A¼Ï ( !A¼Ï A 6  AG@   (6   ) 7  B 7 A !	 A 6   6A¼Ï A 6 A  A¬AA¼Ï ( !A¼Ï A 6  AG\rA¬A !#! , {A H@ (x (pV 	E\r  pAÏ A 6  A 6 ( Aj , A H!# Ak"$ # A k"	$  	 6< 	 6 	A6 	Aj1 	Aj!A !A !A !B !B !A !B !A !\rB !A !B ! A !B !!A !B !"# A0k"$ AÄ ( !\nAÄ -  !@ (" (hG@  Aj6 -   2"A F A	kAIr\r A!@@ A+k  AA A-F! (" (hG@  Aj6 -  ! 2!@@@ A_qAÉ F@@ AF\r (" (hG@  Aj6 -   2! , ®! Aj"!  A rF\r  AG@ AF\r AI\r AF\r )pB S\r   (Ak6 AI\r   ( kAj6# Ak"$  ²C  ¼"Aÿÿÿq! Av"Aÿq"\n@ \nAÿG@ ­B! AÿqAÿ j ­B!AÿÿA  E\r   ­B  g"AÑ jH )BÀ ! ) !Aÿ  k!  7   ­B0 Av­B? 7 Aj$  )! ) !@@@@@ \r A ! A_qAÎ G@A !@ AF\r (" (hG@  Aj6 -   2! , Õ\n! Aj"!  A rF\r   @ (" (hG@  Aj6 -   2A(F@A!A!Bàÿÿ ! )pB S\r  (Ak6@ (" (hG@  Aj6 -   2"AÁ k!@@ A0kA\nI\r  AI\r  Aá k! Aß F\r  AO\r Ak! Aj!Bàÿÿ ! A)F\r )p"B Y@  (Ak6 E\r B S\r  ( j6 )pB Y@  (Ak6AÏ A6  1@ A0G\r  (" (hG@  Aj6 -   2A_qAØ F@ Aj!A !# A°k"$  (" (hG@  Aj6 -   2!@@@ A0G@ A.G\r (" (hF\r  Aj6 -   (" (hG@A!  Aj6 -  ! 2!A!  2"A0G@A!@ B}! (" (hG@  Aj6 -   2"A0F\r A!A!BÀÿ?!@@ !@@ A0k"\rA\nI\r  A.G A r"Aá kAKq\r A.G\r  \rA! ! A× k \r A9J!@ BW@  Atj! BX@ A0j M A j ! B BÀý?P Aj )0 )8 ) "! )("P  ) )   G )!  ) ! E\r  \r  AÐ j ! B Bÿ?P A@k )P )X   GA! )H!  )@! B|!A! (" (hG@  Aj6 -  ! 2! ~ E@ )pB Y@@  ("Ak6  Ak6 E\r   Ak6 Aà jD         ·¦L )`! )h BW@ !@ At! B|"BR\r @@@ A_qAÐ F@ 7"BR\r )pB Y\rB ! )pB S\r  (Ak6B ! E@ Að jD         ·¦L )p! )x   B |B }"A  \nk­U@AÏ AÄ 6  A j M Aj )  )¨BBÿÿÿÿÿÿ¿ÿÿ P Aj ) )BBÿÿÿÿÿÿ¿ÿÿ P )! ) \nAâk¬ W@ A N@@ A j   B BÀÿ¿G   Bÿ?J! Aj    )   A N" )¨   G At" r! B}! )!  )! A N\r ~ A  \nk­|"§"A  A J   ­S"Añ O@ Aj M )! )!!B  AàjA k3L AÐj M )Ð!! Aðj )à )è )Ø"4 )ø!" )ð! AÀj  AqE   B B IA G A Iqq"rN A°j !  )À )ÈP Aj )° )¸  "G A j ! B   B    P Aj )  )¨ ) )G Aðj ) )  "R )ð" )ø" B B IE@AÏ AÄ 6  Aàj    §5 )à! )èAÏ AÄ 6  AÐj M AÀj )Ð )ØB BÀ P A°j )À )ÈB BÀ P )°! )¸!  7   7 A°j$  )! )! )pB S\r   (Ak6 A j! ! !A !# AÆ k"$ A  \n"k" k!@@@ A0G@ A.G\r (" (hF\r  Aj6 -   (" (hG@A!  Aj6 -  ! 2!A!  2"A0F@@ B}! (" (hG@  Aj6 -   2"A0F\r A!A! A 6 A0k! ~@@@@@ A.F"\n\r  A	M\r @@ \nAq@ E@ !A! E!\n B|! AüL@  § A0F! Aj Atj"\n \r  \n( A\nljA0k 6 A!A  \rAj" A	F"!\r  j! A0F\r   (FAr6FAÜ! (" (hG@  Aj6 -   2"A0k! A.F"\n\r  A\nI\r    !@ A_qAÅ G\r  E\r @ 7"BR\r B ! )pB S\r   (Ak6  |! E!\n A H\r )pB S\r   (Ak6 \nE\r AÏ A6 B ! 1B  ("E@ D         ·¦L ) ! )@ B	U\r   R\r  AMA   v\r  A0j M A j N Aj )0 )8 )  )(P )! ) Av­ S@AÏ AÄ 6  Aà j M AÐ j )` )hBBÿÿÿÿÿÿ¿ÿÿ P A@k )P )XBBÿÿÿÿÿÿ¿ÿÿ P )@! )H Aâk¬ U@AÏ AÄ 6  Aj M Aj ) )B BÀ P Að j ) )B BÀ P )p! )x \r@ \rAL@ Aj Atj"( !@ A\nl! \rAj"\rA	G\r   6  Aj! §!\r@ A	N\r  BU\r  \r H\r  B	Q@ AÀj M A°j (N A j )À )È )° )¸P ) ! )¨ BW@ Aj M Aj (N Aðj ) ) ) )P AàjA \rkAt(àCM AÐj )ð )ø )à )èK )Ð! )Ø  \rA}ljAj"ALA  (" v\r  Aàj M AÐj N AÀj )à )è )Ð )ØP A°j \rAtA¸Ã j( M A j )À )È )° )¸P ) ! )¨@ "Ak! Aj Atj"Ak( E\r A !@ \rA	o"E@A !\n A	j  B S!@ E@A !\nA !AëÜA  kAtAÄ j( "m!A !\nA !A !@ Aj Atj" ( " n" j"6  \rA	k \r E  \nFq"!\r \nAjAÿq \n !\n    lkl! Aj" G\r  E\r   6  Aj! \r kA	j!\r@ Aj \nAtj! \rA$H!@@ E@ \rA$G\r ( AÑéùO\r Aÿj!A !@ ! ­ Aj Aÿq"Atj"5 B|"BëÜTA   BëÜ"BëÜ~}! §!  >      B R  AkAÿq"G  \nF! Ak!  \nG\r  Ak! ! E\r  \nAkAÿq"\n F@ Aj AþjAÿqAtj" (  Aj Atj( r6  ! \rA	j!\r Aj \nAtj 6 @@ AjAÿq! Aj AkAÿqAtj!@A	A \rA-J!@@A !@@@  \njAÿq" F\r  Aj Atj( " At(ÐC"I\r   K\r Aj"AG\r \rA$G\r B !A !B !@   \njAÿq"F@ AjAÿq"At jA 6 Aj Aj Atj( N Aðj  B Bå·À P Aàj )ð )ø ) )G )è! )à! Aj"AG\r  AÐj M AÀj   )Ð )ØPB ! )È! )À! Añ j" k"A  A J   H""Að M\rB !  j!  \nF\r AëÜ v!A tAs!A ! \n!@ Aj Atj" ( " v j"6  \rA	k \r E  \nFq"!\r \nAjAÿq \n !\n  q l! AjAÿq" G\r  E\r \n G@ Aj Atj 6  !  ( Ar6  AjAá k3L A°j ) ) 4 )¸!  )°!! AjAñ  k3L A j   ) )6 Aðj   ) " )¨"R Aàj !   )ð )øG )è! )à!@ \nAjAÿq" F\r @ Aj Atj( "AÿÉµîM@ E@ \nAjAÿq F\r Aðj ·D      Ð?¢L Aàj   )ð )øG )è! )à! AÊµîG@ AÐj ·D      è?¢L AÀj   )Ð )ØG )È! )À! ·!#  \nAjAÿqF@ Aj #D      à?¢L Aj   ) )G )! )! A°j #D      è?¢L A j   )° )¸G )¨! ) ! Aï K\r  AÐj  B BÀÿ?6 AÀj  B BÀÿ?G )Ð )ØB B I!\n  )È \n!  )À \n! A°j    G A j )° )¸ !  R )¨! ) !@ Ak AÿÿÿÿqN\r  Aj" Bÿÿÿÿÿÿÿÿÿ 7  7  Aj  B Bÿ?P ) )B¸À J! )  A N"\n! )  \n!  B B I!  \n j"Aî jN@   G A Hrq A GqE\rAÏ AÄ 6  Aðj   5 )ð! )ø7  7  AÆ j$  )(! ) ! 	 7  	 7 A0j$  	)! 	) ! Aj"@  	(  	( 	(<kjj6   7  7  	A j$  )  )S!# Aj$  @@ ( ("	 Aj , "A H" (  jG@Ao! A¼Ï A 6 A Að jA AjA¼Ï ( !A¼Ï A 6 A!	 AF\rA¼Ï A 6 A Að jA³!A¼Ï ( !A¼Ï A 6  AG@   (6   ) 7  B 7 A !	 A 6   6A¼Ï A 6 A  A¬AA¼Ï ( !A¼Ï A 6  AG\rA¬A !#! , {A H@ (x (pV 	\r\r #D      ða@Ao! A¼Ï A 6 A Að jA£ AjA¼Ï ( !A¼Ï A 6 A!	 AF\r\nA¼Ï A 6 A Að jA³!A¼Ï ( !A¼Ï A 6  AG@   (6   ) 7  B 7 A !	 A 6   6A¼Ï A 6 A  A¬AA¼Ï ( !A¼Ï A 6  AG\rA¬A !#! , {A H@ (x (pV 	\r\r  6   #9 A 6 A H@ ( 	V  (P (T"Alj"6| (X!	  AÐ j6  Aj6  Aü j6  	F\r  ) 7  )7  )7  AjA¬A !\nA¼Ï A 6 A AjA¼Ï ( !A¼Ï A 6  AF\r (| (P"kAm"6T  !A¬A  !	 " K\r   (XF!  6  B 7 A6   Alj" 6|  AÐ j6  Aj6  Aü j6 E@   ) 7   )7   )7   Aj!A¼Ï A 6 A AjA¼Ï ( ! A¼Ï A 6   AG@ (|!A¬A !#!A¬A !#!  pA¬A ! (P!  A 6P   6\\ (X! B 7T B 7h  6d    kAm6`@@@  ( AF@Ao!	A¼Ï A 6 A 	A Aj!A¼Ï ( !A¼Ï A 6  AG@ A 6A¼Ï A 6 A A¬AA¼Ï ( ! A¼Ï A 6   AG\rA¬A !#! 	pA¼Ï A 6 A\r AÜ j\n!$A¼Ï ( ! A¼Ï A 6   AF\r  (\\"	 (h"Alj" ( "AkAM@@A¼Ï A 6   Aj6hA\r AÜ j\n!#A¼Ï ( !A¼Ï A 6  AF\r  (!  ( ! A¼Ï A 6 A $ # #  AF  !$A¼Ï ( ! A¼Ï A 6   AF\r (\\"	 (h"Alj" ( "AkAI\r  AF\rA¼Ï A 6 A AÜ jA¼Ï ( ! A¼Ï A 6   AG\r	A¬A !#! (\\" E\r A 6` (d  V A 6` (d 	V@@ $D        a@ A0; A: #  $9  AjA A¾ . Aj/" A÷ÿÿÿO@A¼Ï A 6 A	A¼Ï ( ! A¼Ï A 6   AG\r	@  A\nM@   : g AÜ j!A¼Ï A 6 A\n  AøÿÿÿqAj"		!A¼Ï ( !A¼Ï A 6  AF\r   6`  6\\  	Axr6d  @  Aj  ü\n     jA :  @@ (`" , g" A H" AF@ (\\"	 AÜ j  /  A­à F\r  E@  (d6   )\\7A¼Ï A 6 A Aj (\\"	 A¼Ï ( ! A¼Ï A 6   AG\rA¬A !#! (d 	V A0; A: # A N\r (d 	VA¼Ï A 6 A A(j Aj A¼Ï ( ! A¼Ï A 6 @@@@  AG@A¼Ï A 6 A A(jA A¸! A¼Ï ( !A¼Ï A 6  AF\r   (6@   ) 78  B 7   A 6A¼Ï A 6 A A8jAª! A¼Ï ( !A¼Ï A 6  AF\r  (!  ( !  B 7   (!	  A 6AûÎ ,  A H@AøÎ ( AðÎ ( VAðÎ B 7 AøÎ A 6 AøÎ  	6 AôÎ  6 AðÎ  6  , CA H@ (@ (8V , 3A H@ (0 ((V , #A N\r (  (VA¬A !#!A¬A !#!A¬A !#! , CA N\r  (@ (8V , 3A N\r  (0 ((V , #A N\r (  (VA¬A !#!#!  p , A N\r  ( (V (P" E\r  A 6T (X  VA¬!  \r!@@@@@@@@@@@@@@@   F@A¼Ï A 6 A Aj  A¼Ï ( ! A¼Ï A 6   AF\rA¼Ï A 6 A AjA AÎ! A¼Ï ( !A¼Ï A 6  AF\r   (60   ) 7(  B 7   A 6A¼Ï A 6 A A(jA! A¼Ï ( !A¼Ï A 6  AF\r   (6@   ) 78  B 7   A 6 AÄ j! A  ("E\r   (     , "A H"!  (  !	A ! A !@   	G@AA   j-  "AïKA  ÀA@N j!  Aj"  G\r ! A¼Ï A 6 A Aj   A¼Ï ( ! A¼Ï A 6   AF\rA¼Ï A 6 A A8j ( Aj , " A H" (   ! A¼Ï ( !A¼Ï A 6  AF\r   (6x   ) 7p  B 7   A 6A¼Ï A 6 A Að jA«! A¼Ï ( !A¼Ï A 6  AF\r  (!  ( !  B 7   (!	  A 6AûÎ ,  A H@AøÎ ( AðÎ ( VAðÎ B 7 AøÎ A 6 AøÎ  	6 AôÎ  6 AðÎ  6  , {A H@ (x (pV , A H@ ( (V , CA H@ (@ (8V , 3A H@ (0 ((V , #A N\r (  (VA¼Ï A 6 AAðÎ AA¼Ï ( ! A¼Ï A 6   AF\rA¼Ï A 6 AA¼Ï ( ! A¼Ï A 6   AG\r! \r! 	! ! ! ! !  , {A N\r  (x (pV , A N\r  ( (V , CA N\r  (@ (8V , 3A N\r  (0 ((V , #A N\r  (  (VA¼Ï A 6 AA¼Ï ( !A¼Ï A 6  AF\r! A¼Ï A 6 AA¼Ï ( !A¼Ï A 6  AG\rA    , OA H@ (L (DV   AðÎ ( ! AûÎ ,  ! , OA H@ (L (DV A°j$ AðÎ    A N   AûÎ ,  A H@AøÎ ( AðÎ ( V   , A H@  (  ( V   A±# ð@  ("("Aj"A«ÕªÕ I@  (!AªÕªÕ  ("At"   K AÕªÕ*O" A«ÕªÕ O\r AlXA !  Al"j" )7  )7  ) 7  ( ! @   ü\n    6  6  6  @ V  (  Aj6 A	# Ao" AÈÌ 6   AìÌ A Ë# A0k"$  ( "  , A H j-  !@@@@ AG\r  ÀA N\r   6  A jAA¾\r . A j/"A÷ÿÿÿO\r@ A\nM@   :  Aøÿÿÿq"AjX!   Aøÿÿÿk6   6   6  !  @   A j ü\n     jA :   Aÿ G A OqE@  6 A jAA·\r Aj. A j/"A÷ÿÿÿO\r@ A\nM@   :  Aøÿÿÿq"AjX!   Aøÿÿÿk6   6   6  !  @   A j ü\n     jA :   ( , " A H"" I\r    k"   K":  @      j ü\n     jA :   A0j$  ! y /"A÷ÿÿÿI@@ A\nM@   :   ! Aøÿÿÿq"AjX!   Aøÿÿÿk6   6   6  @   ü\n    jA :     ó|# Ak"$   %!@@@|@@  (   ("Alj"( Ak     Aj6  %! ( AF@ D        a@Ao! A¼Ï A 6 A  Aõ Aj!A¼Ï ( !A¼Ï A 6  AG\r!  p    £  ¢   %¢ (! Aj$    (6 A¬A Ü# Ak"$ @@@    b@Ao!A¼Ï A 6 A AÝ Aj!A¼Ï ( !A¼Ï A 6  AG\r  D      ðb\rAo!A¼Ï A 6 A A¢ Aj!A¼Ï ( !A¼Ï A 6  AG\r! p    6 A¬A   6 A¬A  Aj$   ¼  (   (Alj"( !Ao! @ AF@A¼Ï A 6 A\nA 	!A¼Ï ( !A¼Ï A 6  AF\r  B7   6  Aå/  ;  AÝ)  7  AÕ)  7  AÍ)  7   A :    (6  A¬A A¼Ï A 6 A\nA 	!A¼Ï ( !A¼Ï A 6  AF\r   B7   6  A)  7  A)  7  Aù\n)  7   A :    (6  A¬A !  p  ò# Ak"$   A 6  B 7  (! , !A¼Ï A 6 A     A HAj A¼Ï ( !A¼Ï A 6 @ AF\r  ( , " A H""@ (   " j!@@@@@@@@@@@ -  "Ak Aµ!A\r!AÈ!AØ\n!A 	!AÚ!A´\r! AÜ F\r Aÿ G A OqE@  6  AjAA¶ .A¼Ï A 6 A   AjA¼Ï ( !A¼Ï A 6  AG\rA¼Ï A 6 A   À A¼Ï ( !A¼Ï A 6  AF\rA¼Ï A 6 A   A¼Ï ( !A¼Ï A 6  AF\r Aj" G\r  Aj$ !  , A H@  (  ( V  \n   \rt PAo!A¼Ï A 6 A A±!A¼Ï ( ! A¼Ï A 6   AG@ A¨Î A !  p       Z"AÎ 6  OAo!A¼Ï A 6 A   !A¼Ï ( ! A¼Ï A 6   AG@ AôÍ A !  p       Z"AèÍ 6  Û|~# A k"$ @@@@@@@@@@@  ( "  ("Alj"( "AkAO@@@@@@@ 	  Aj  Aj (&!    (Aj"6@  (  Alj( AF@Ao!A¼Ï A 6 A A Aj! A¼Ï ( !A¼Ï A 6  AF\r   (6A¼Ï A 6 A  A¬AA¼Ï ( ! A¼Ï A 6   AG\r! A¼Ï A 6 A\r  \n!	A¼Ï ( !A¼Ï A 6  AF\r@  ( "  ("Alj"( "AkAM@   Aj6A¼Ï A 6 A\r  \n!A¼Ï ( !A¼Ï A 6  AF\r (! ( !A¼Ï A 6 A 	   AF  !	A¼Ï ( !A¼Ï A 6  AG\r AG@ AF@Ao!A¼Ï A 6 A A Aj! A¼Ï ( !A¼Ï A 6  AG@   (6A¼Ï A 6 A  A¬AA¼Ï ( ! A¼Ï A 6   AG\r! !  pA¼Ï A 6 A  A¼Ï ( ! A¼Ï A 6   AF\r    Aj"6 ( " ( Ak6 !  pAo! A¼Ï A 6 A  A\r Aj!A¼Ï ( !A¼Ï A 6  AG\r!  p  Ao! A¼Ï A 6 A  AÛ\n Aj!A¼Ï ( !A¼Ï A 6  AG\r!  p   Aj Ak"AM At(A« Aj!@  ("E\r   (  AljAk( AkAK\r Ao! A¼Ï A 6 A AjAè A¼Ï ( !A¼Ï A 6 A! AF\rA¼Ï A 6 A AjA³!A¼Ï ( !A¼Ï A 6  AG@   (6   ) 7  B 7 A ! A 6   (6A¼Ï A 6 A  A¬AA¼Ï ( !A¼Ï A 6  AG\r\r! , A H@ ( (V \r\nAo! A¼Ï A 6 A AjA³ A¼Ï ( !A¼Ï A 6 A! AF\rA¼Ï A 6 A AjAÝ\n!A¼Ï ( !A¼Ï A 6  AG@   (6   ) 7  B 7 A ! A 6   (6A¼Ï A 6 A  A¬AA¼Ï ( !A¼Ï A 6  AG\r! , A H@ ( (V E\r\n	   Aj"6 +!	  Alj"( AG\r Aj  Aj (&!    (Aj6A¼Ï A 6 A  \n!A¼Ï ( ! A¼Ï A 6 @@  AF\r @ 	D        b\r  D        cE\r Ao!A¼Ï A 6 A Aõ Aj! A¼Ï ( !A¼Ï A 6  AG@   (6A¼Ï A 6 A  A¬AA¼Ï ( ! A¼Ï A 6   AG\r\r! !  p@ 	D        cE\r   a\r Ao!A¼Ï A 6 A A³ Aj! A¼Ï ( !A¼Ï A 6  AG@   (6A¼Ï A 6 A  A¬AA¼Ï ( ! A¼Ï A 6   AG\r\r! !  p (! A¼Ï A 6 A !# Ak"$  	+! ½! 	½!@@ +"Aÿq"A¾k"Aÿ~K AÿkApOq\r  ,@D      ð?! Bø?Q\r B"P\r 	  ! B"BpV\r BpV\rD      ð?! Bðÿ Q\rD          ¢ B S Bðÿ Ts! ,@ 	 	¢! B S@   -AF! B Y\rD      ð? £(! B S@ -"E@ 	 	¡"	 	£! Aÿq! 	½Bÿÿÿÿÿÿÿÿÿ !AA  AF! Aÿ~M@D      ð?! Bø?Q\r A½M@   Bø?VD      ð? ! AÿK Bø?VG@A )!A *! \r  	D      0C¢½Bÿÿÿÿÿÿÿÿÿ B }!| B@¿"  BÐª¥ó?}"B4¹"	A#+ ¢ B-§Aÿ qAt"+è#   Bx}"B|Bp¿"\r +Ð#"\n¢D      ð¿ " ¿ \r¡ \n¢"\n "\r 	A#+ ¢ +à# "	 \r 	 "	¡   \n \rA#+ "\n¢"  \n¢"\n ¢   \n¢" 	 	  "¡   \r \r ¢"	¢ 	 	 \rAÈ#+ ¢AÀ#+  ¢ \rA¸#+ ¢A°#+   ¢ \rA¨#+ ¢A #+   ¢ "\r   \r "\r¡ 9 \r½B@¿"	¢!\n  ¡ 	¢  + \r 	¡ ¢ !	@ \n+Aÿq"D      <+"kD      @+ kI\r   K@ \nD      ð? "\n \n D      @+ K!A ! \r  \n½B S@ * ) 	 \nA+ ¢A + "	 " 	¡"	A°+ ¢ 	A¨+ ¢ \n   "\n \n¢"	 	¢ \nAÐ+ ¢AÈ+  ¢ 	 \nAÀ+ ¢A¸+  ¢ ½"§AtAðq"+ \n   !\n )  ­|B-|! E@| BP@ B?}¿"	 \n¢ 	 D       ¢ Bð?|"¿"	 \n¢" 	 "\nD      ð?c|D       (D       ¢!# Ak 9 B¿ \nD      ð¿D      ð? \nD        c" "\r  	 \n¡  \n  \r¡    ¡"\n \nD        a \nD       ¢ ¿"	 \n¢ 	 ! Aj$ A   !	A¼Ï ( ! A¼Ï A 6   AF\r  ( "   ( Ak6 !  ( " ( Ak6     Aj  Aj (&!    (Aj6A¼Ï A 6 A  \n!A¼Ï ( ! A¼Ï A 6   AF\r ( !  ( " ( Ak6     AF!	 A j$  	  (6 A¬A   (6 A¬A !!!  ( " ( Ak6      p , A H@ ( ( V   !  ( " ( Ak6    ·# A k"$    6  ( "AÀ N@Ao!A¼Ï A 6 A AjAÀ  A¼Ï ( ! A¼Ï A 6 @@@  AG@A¼Ï A 6 A AjA A! A¼Ï ( !A¼Ï A 6 @@ AG@   (6   ) 7  B 7   A 6A¼Ï A 6 A AjAÄ! A¼Ï ( !A¼Ï A 6 A! AG@   (6   ) 7   B 7   A 6  6A¼Ï A 6 A A¬AA¼Ï ( ! A¼Ï A 6 A !  AG\r!  , A H@ ( (V , A H\r! A! , A N\r ( (V \r!  p     Aj6  A j$         (¢# Ak"  9 +   D       p\'   D       \'	   ½B4§   BB|BTN~A   B4§Aÿq"AÿI\r A A³K\r A BA³ k­"B}  B R\r AA   P# Ak"$   6# A k"$     Aj " 6   A Gk6 A Aü  B7L A6$  Aj6T  Aj6,  A :  A ! # AÐk"$   6Ì A jA A(ü   (Ì6ÈA   AÈj AÐ j A j;A N@  ( "A_q6 @@@ (0E@ AÐ 60 A 6 B 7 (,!   6, (\r 8\r   AÈj AÐ j A j; A q!  @ A A  ($  A 60   6, A 6 ( B 7  (  r6  AÐj$  A j$  Aj$ l@  "Aq@@ -  E\r Aj"Aq\r @ "Aj!A ( "k rAxqAxF\r @ "Aj! -  \r    k  $   B 7p    (,  (k¬7x    (6h~@  )p"B R   )x  ("  (,"k¬|"WqE@# Ak"$ A!@    (H"Ak r6H  (  (G@  A A   ($   A 6  B 7  ( "Aq@   A r6 A    (,  (0j"6   6 AtAu\r    AjA  (  AG\r  - ! Aj$  "A N\r  (,!  (!  B7p   6h     k¬|7xA B|!  (!  (!@  )p"P\r   }"  k¬Y\r   §j!   6h     (," k¬|7x  M@ Ak :   ©|D      ð?!@  AN@D      à!  AÿI@  Aÿk! D      ð!Aý    AýOAþk!   AxJ\r D      `!  A¸pK@  AÉj! D        !Aðh    AðhMAj!    Aÿj­B4¿¢+    Bÿÿÿÿÿÿÿÿÿ  B7   7 ¿# AÐ k"$ @ AN@ A j  B Bÿÿ P )(! ) ! AÿÿI@ Aÿÿ k! Aj  B Bÿÿ PAýÿ  AýÿOAþÿk! )! )! AJ\r  A@k  B B9P )H! )@! Aô~K@ Aÿ j! A0j  B B9PAè}  Aè}MAþj! )8! )0!   B  Aÿÿ j­B0P   )7   ) 7  AÐ j$ ¼~# Ak"$ ~@@  B B IE\r  Bÿÿÿÿÿÿ?!\n B0§Aÿÿq"AÿÿG@A \rAA  \nP  \nPE\r  B0§"Aÿÿq"AÿÿG\r Aj    P  )" )"  K ) ! )  Bÿÿÿÿÿÿÿÿÿ "\n  Bÿÿÿÿÿÿÿÿÿ "	IA L@ Að j  B B P  \n  	I!  )p !  )x  B0§Aÿÿq! ~  Aà j  \nB BÀ»À P )h"\nB0§Aø k! )`! E@ AÐ j  	B BÀ»À P )X"	B0§Aø k! )P! 	Bÿÿÿÿÿÿ?BÀ ! \nBÿÿÿÿÿÿ?BÀ !\n  J@@~ \n }  V­}"	B Y@ 	  }"P@ A j  B B P ) ! )( 	B B? \nB B?!\n B! Ak" J\r  !@ \n }  V­}"	B S@ \n!	 	  }"B R\r  A0j  B B P )0! )8 	Bÿÿÿÿÿÿ?X@@ B?! Ak! B!  	B"	BÀ T\r  Aq! A L@ A@k  	Bÿÿÿÿÿÿ? Aø j r­B0B BÀÃ?P )@! )H 	Bÿÿÿÿÿÿ?  r­B0!   7    7 Aj$ þ~@@@@@  ("  (hG@   Aj6 -    2"A+k   A-F!  ("  (hG@   Aj6 -    2"A:k"AuK\r  )pB S\r    (Ak6 A:k! ! AvI\r @ A0kA\nO\r A !@  A\nljA0k"AÌ³æ H  ("  (hG@   Aj6 -    2"A0k"A	Mq\r  ¬! A\nO\r @ ­ B\n~|!  ("  (hG@   Aj6 -    2"A0k"A	M B0}"B®×ÇÂë£Sq\r  A\nO\r @  ("  (hG@   Aj6 -    2A0kA\nI\r   )pB Y@    (Ak6B  }  !B!  )pB S\r     (Ak6B Y    (H"Ak r6H  ( "Aq@   A r6 A  B 7    (,"6   6     (0j6A ~~  ½"B4§Aÿq"AÿG| E@   D        aA   D      ðC¢ 9!  ( A@j6     Aþk6  BÿÿÿÿÿÿÿBð?¿    @    ü\n  §~# A@j"$   6< A)j! A\'j! A(j!@@@@@A !@  AÿÿÿÿsJ\r  j! (<"\n!@@@@ \n-  "	@@@@ 	Aÿq"	E@ ! 	A%G\r !	@ 	- A%G@ 	! Aj! 	- ! 	Aj"!	 A%F\r   6<  \nk" Aÿÿÿÿs"	J\r	  @   \n < \r Aj!A!@ , A0k"A	K\r  - A$G\r  Aj!A! !  6<A !@ ,  "A k"AK@ ! !A t"AÑqE\r @  Aj"6<  r! , "A k"A O\r !A t"AÑq\r @ A*F@@ , A0k"A	K\r  - A$G\r   E@  AtjA\n6 A   Atj( !\r Aj!A \r Aj!  E@  6<A !A !\r  ( "Aj6  ( !\rA !  6< \rA N\rA  \rk!\r AÀ r! A<j="\rA H\r\n (<!A !A!A  -  A.G\r  - A*F@@ , A0k"A	K\r  - A$G\r  Aj!  E@  AtjA\n6 A   Atj(  \r Aj!A   E\r   ( "Aj6  ( !  6< A N  Aj6< A<j=! (<!A!@ !A! ",  "Aû kAFI\r Aj! A:l jAÏÃ j-  "AkAÿqAI\r   6<@ AG@ E\r A N@  E@  Atj 6    Atj) 70  E\r A0j  > A N\rA !  E\r  -  A q\r Aÿÿ{q"  AÀ q!A !A½! !@@@@@@@@@@@@@@@ -  "À"ASq  AqAF  "AØ k!	\n @ AÁ k  AÓ F\r )0!A½A !@@@@@@@   (0 6  (0 6  (0 ¬7  (0 ;  (0 :   (0 6  (0 ¬7 A  AM! Ar!Aø ! ! A q! )0""B R@@ Ak" §Aq- àG r:   B"B R\r  !\n P\r AqE\r AvA½j!A! ! )0""B R@@ Ak" §AqA0r:   B"B R\r  !\n AqE\r   k"  H! )0"B S@ B  }"70A!A½ Aq@A!A¾A¿A½ Aq"!  ?!\n  A Hq\r Aÿÿ{q  !@ B R\r  \r  !\nA !  P  \nkj"  H!\r - 0!Aÿÿÿÿ  AÿÿÿÿO""A G!@@@ (0"A "\n"AqE\r  E\r @ -  E\r Ak"A G! Aj"AqE\r \r  E\r@ -  E\r  AI\r @A ( "k rAxqAxG\r Aj! Ak"AK\r  E\r@  -  E\r Aj! Ak"\r A " \nk  " \nj! A N@ ! ! ! ! -  \r )0"B R\rA !	 @ (0A !  A  \rA  @ A 6  >  Aj60A! Aj!	A !@@ 	( "E\r  Aj D"A H\r   kK\r  	Aj!	  j" I\rA=! A H\r  A  \r  @ E@A !A ! (0!	@ 	( "\nE\r Aj \nD"\n j" K\r   Aj \n< 	Aj!	  K\r   A  \r  AÀ s@ \r   \rH!  A Hq\r	A=!   +0 \r    A"A N\r\n - !	 Aj!    \r	 E\rA!@  Atj( "	@  Atj 	 >A! Aj"A\nG\r A\nO@A!\n@  Atj( \rA! Aj"A\nG\r 	A!  : \'A! !\n !   \nk"  J" AÿÿÿÿsJ\rA=! \r  j"  \rH" 	K\r  A    @    <  A0   As@  A0  A @   \n <  A    AÀ s@A !A=!AÏ  6 A! A@k$  À  -  A qE@@  ("   8\r  (  ("k I@      ($ @@  (PA H\r  E\r  !@  j"Ak-  A\nG@ Ak"\r      ($  I\r  k!  (! !   :    ( j6s  ( ",  A0k"A	K@A @A! AÌ³æ M@A  A\nl"j  AÿÿÿÿsK!   Aj"6  , ! ! ! A0k"A\nI\r  ³ @@@@@@@@@@@@@@@@@@@ A	k 	\n\r  ( "Aj6    ( 6   ( "Aj6    4 7   ( "Aj6    5 7   ( "Aj6    4 7   ( "Aj6    5 7   ( AjAxq"Aj6    ) 7   ( "Aj6    2 7   ( "Aj6    3 7   ( "Aj6    0  7   ( "Aj6    1  7   ( AjAxq"Aj6    ) 7   ( "Aj6    5 7   ( AjAxq"Aj6    ) 7   ( AjAxq"Aj6    ) 7   ( "Aj6    4 7   ( "Aj6    5 7   ( AjAxq"Aj6    + 9    B~  BZ@@ Ak"  "  B\n" B\n~}§A0r:   BÿÿÿÿV\r   §!  B\nZ@@ Ak" " A\nn"A\nlkA0r:   Aã K\r  @ Ak" A0r:   r# Ak"$ @  L\r  AÀq\r   k"A AI""@   ü  E@@   A< Ak"AÿK\r     < Aj$ ¼|~# A°k"$  A 6¬@ ½"B S@ "½!A!AÇ! Aq@A!AÊ!AÍAÈ Aq"! E!@ Bøÿ Bøÿ Q@  A   Aj" Aÿÿ{q@    <  AÔ\nAÅ\r A q"AÄAÉ\r   bA<  A    AÀ s@    J!\n Aj!@@  A¬j9"  "D        b@  (¬"Ak6¬ A r"Aá G\r A r"Aá F\r (¬!A  A H  Ak"6¬ D      °A¢!A  A H! AèA  A Nj"!@  ü"6  Aj!  ¸¡D    eÍÍA¢"D        b\r @ A L@ ! !	 ! !	 !@A  AO!@ Ak" 	I\r  ­!B !@  5   |" BëÜ"BëÜ~}>  Ak" 	O\r  BëÜT\r  	Ak"	 > @ 	 "I@ Ak"( E\r  (¬ k"6¬ ! A J\r  A H@ AjA	nAj! Aæ F!@A	A  k" A	O!\n@  	M@A A 	( !AëÜ \nv!\rA \ntAs!A ! 	!@  ( " \nv j6   q \rl! Aj" I\r A A 	( ! E\r   6  Aj!  (¬ \nj"6¬   	j"	 " Atj   kAu J! A H\r A !@  	M\r   	kAuA	l!A\n! 	( "A\nI\r @ Aj!  A\nl"O\r   A  Aæ Gk Aç F A Gqk"  kAuA	lA	kH@ A`Aìc A Hj AÈ j"A	m"\rAtj!\nA\n!  \rA	lk"AL@@ A\nl! Aj"AG\r @ \n( "  n" lk"\rE \nAj" Fq\r @ AqE@D      @C! AëÜG\r 	 \nO\r \nAk-  AqE\rD     @C!D      à?D      ð?D      ø?  FD      ø? \r Av"F \r I!@ \r  -  A-G\r  ! ! \n  \rk"6     a\r  \n  j"6  AëÜO@@ \nA 6  	 \nAk"\nK@ 	Ak"	A 6  \n \n( Aj"6  AÿëÜK\r   	kAuA	l!A\n! 	( "A\nI\r @ Aj!  A\nl"O\r  \nAj"   K!@ " 	M"E@ Ak"( E\r@ Aç G@ Aq!\r AsA A " J A{Jq"\n j!AA~ \n j! Aq"\r\r Aw!@ \r  Ak( "\nE\r A\n!A ! \nA\np\r @ "\rAj! \n A\nl"pE\r  \rAs!  kAuA	l! A_qAÆ F@A !\r   jA	k"A  A J"  J!A !\r   j jA	k"A  A J"  J!A!\n AýÿÿÿAþÿÿÿ  \rr"J\r  A GjAj!@ A_q"AÆ F@  AÿÿÿÿsJ\r A  A J!   Au"s k­ ?"kAL@@ Ak"A0:    kAH\r  Ak" :   AkA-A+ A H:    k" AÿÿÿÿsJ\r  j" AÿÿÿÿsJ\r  A    j" @    <  A0   As@@@@ AÆ F@ AjA	r!  	 	 K"!	@ 	5  ?!@  	G@  AjM\r@ Ak"A0:    AjK\r   G\r  Ak"A0:       k< 	Aj"	 M\r  @  AA<  	M\r A L\r@ 	5  ?" AjK@@ Ak"A0:    AjK\r    A	  A	N< A	k! 	Aj"	 O\r A	J! ! \r @ A H\r   	Aj  	K!\n AjA	r! 	!@  5  ?"F@ Ak"A0:  @  	G@  AjM\r@ Ak"A0:    AjK\r    A< Aj!  \rrE\r   AA<     k"   H<  k! Aj" \nO\r A N\r   A0 AjAA @     k< !  A0 A	jA	A @  A    AÀ s@    J!\n  AtAuA	qj!@ AK\r A4 Atk3! -  A-F@   ¡ !    ¡!  (¬" Au"s k­ ?"F@ Ak"A0:   (¬! Ar! A q!	 Ak"\r Aj:   AkA-A+ A H:   AqE A Lq! Aj!@ " ü"AàÇ j-   	r:    ·¡D      0@¢!@ Aj" AjkAG\r  D        a q\r  A.:  Aj! D        b\r A!\n Aûÿÿÿ   \rk"	jkJ\r   A   Aj  Ajk" Ak H  " 	 jj" @    <  A0   As@   Aj <  A0  kA A @   \r 	<  A    AÀ s@    J!\n A°j$  \n(   ( AjAxq"Aj6    )  )S9 ¦  (T"( ! ("  (  ("k"  I"@   :  (  j"6   ( k"6    K"@   :  (  j"6   ( k6 A :      (,"6   6 ¢   E@A @   Aÿ M\r@AàÎ ( ( E@ AqA¿F\rAÏ A6  AÿM@   A?qAr:    AvAÀr:  A A@qAÀG A°OqE@   A?qAr:    AvAàr:     AvA?qAr: A AkAÿÿ?M@   A?qAr:    AvAðr:     AvA?qAr:    AvA?qAr: AAÏ A6 AA   :  A A¼Ï ( E@AÀÏ  6 A¼Ï   6    $Û	~# Að k"\n$  Bÿÿÿÿÿÿÿÿÿ !@@ P"	 Bÿÿÿÿÿÿÿÿÿ "BÀÿÿ }BÀT PE@ B R BÀÿÿ }"BÀV BÀQ\r 	 BÀÿÿ T BÀÿÿ QE@ B ! ! P BÀÿÿ T BÀÿÿ QE@ B !  BÀÿÿ P@Bàÿÿ      BP"	!B   	!  BÀÿÿ P\r  P@  B R\r  !  !  B R\r  ! !    T  T  Q"!   "Bÿÿÿÿÿÿ?!   "B0§Aÿÿq! B0§Aÿÿq"	E@ \nAà j     P"	yBÀ B  	|§"	AkHA 	k!	 \n)`! \n)h!   ! Bÿÿÿÿÿÿ?! ~  \nAÐ j     P"yBÀ B  |§"AkHA k! \n)P! \n)XB B=B! B B=! B!  !@ 	 F\r  	 k"Aÿ K@B !B! \nA@k  A kH \nA0j   O \n)0 \n)@ \n)HB R­! \n)8! B! B!@ B S@B !B !    P\r  }!  }  V­}"BÿÿÿÿÿÿÿV\r \nA j     P"yBÀ B  §Ak"H 	 k!	 \n)(! \n) !  |" T­  ||"BP\r  B B? B! 	Aj!	 B! B! 	AÿÿN@ BÀÿÿ !B !A !@ 	A J@ 	! \nAj   	Aÿ jH \n  A 	kO \n)  \n) \n)B R­! \n)! B= B! BBÿÿÿÿÿÿ? ­B0 !@@ §Aq"	AG@   	AK­|" T­|! !   B|" T­|! ! 	E\r   7    7 \nAð j$ P~@ AÀ q@  A@j­!B ! E\r   ­" AÀ  k­!  !   7    7Û~A!@  B R Bÿÿÿÿÿÿÿÿÿ "BÀÿÿ V BÀÿÿ Q\r  B R Bÿÿÿÿÿÿÿÿÿ "BÀÿÿ V BÀÿÿ Q\r      P@A   B Y@   T  S  Q@A     B R   V  U  Q@A     B R! À~A!@  B R Bÿÿÿÿÿÿÿÿÿ "BÀÿÿ V BÀÿÿ Q\r  Bÿÿÿÿÿÿÿÿÿ "BÀÿÿ V BÀÿÿ Rq\r     P@A   B Y@  R  Sq\r    B R  B R  U  Q\r     B R! ~# AÐk"$  Bÿÿÿÿÿÿ?! Bÿÿÿÿÿÿ?!\n  B! B0§Aÿÿq!@@ B0§Aÿÿq"AÿÿkA~O@ AÿÿkA~K\r P Bÿÿÿÿÿÿÿÿÿ "\rBÀÿÿ T \rBÀÿÿ QE@ B ! P Bÿÿÿÿÿÿÿÿÿ "BÀÿÿ T BÀÿÿ QE@ B ! !  \rBÀÿÿ P@  BÀÿÿ P@B !Bàÿÿ ! BÀÿÿ !B !  BÀÿÿ P@B !  \rP@Bàÿÿ    P!B !  P@ BÀÿÿ !B ! \rBÿÿÿÿÿÿ?X@ AÀj  \n  \n \nP"yBÀ B  |§"AkHA k! )È!\n )À! Bÿÿÿÿÿÿ?V\r  A°j     P"	yBÀ B  	|§"	AkH  	jAk! )¸! )°! A j BÀ "B B1"B B°æ¼õ  }"B Q AjB  )¨}B  B Q Aj )B )B?"B  B Q AðjB  )}B  B Q Aàj )øB )ðB?"B  B Q AÐjB  )è}B  B Q AÀj )ØB )ÐB?"B  B Q A°jB  )È}B  B Q A j B  )¸B )°B?B}"B Q Aj BB  B Q Að j B B  )¨ ) " )|" T­| BV­|}B Q AjB }B  B Q   kj"Aÿÿ j!~ )p"B" )"B )B?|"\rBçì }"B " \nBÀ "B"B "~" B"B " \r V­ \r T­ )xB B? B?|||B}"B "\r~|" T­  Bÿÿÿÿ" B?" \nBBÿÿÿÿ"\n~|" T­|  \r~|  ~" \n \r~|" T­B  B |  B |" T­|  Bÿÿÿÿ" \n~"  ~|" T­   Bþÿÿÿ"~|" T­||" T­|   ~" \r ~|"  \n~|"\n  ~|"\rB  \n \rV­  T­  \nV­||B |" T­|    ~"\n  ~|"B   \nT­B |"\n T­ \n \rB |" \nT­||"\n T­| \n  B "  ~| T­B"V  Rq­|" \nT­|"Bÿÿÿÿÿÿÿ X@  ! AÐ j  BÀ T"­""\n   B A?s­"  Q Aþÿ j  Ak! B1 )X} )P"B R­}!B  } Aà j B? B"\n B"  Q B0 )h} )`"B R­}! !B  }! AÿÿN@ BÀÿÿ !B !~ A J@ B B?! Bÿÿÿÿÿÿ? ­B0! B AL@B ! A@k \n A kO A0j   Að jH A j   )@"\n )H"Q )8 )(B ) "B?} )0" B"T­}!  }! Aj  BB Q   BB Q  \n \nB" |" V   T­|" V  Q­|" \nT­|"  BÀÿÿ T  )V  )"V  Qq­|" T­|"  BÀÿÿ T  ) V  )"V  Qq­|" T­| !   7    7 AÐj$ Ï~# Ak"$  ½"Bÿÿÿÿÿÿÿ!  ~ B4Bÿ"B R@ BÿR@ B! Bø |! B< B!Bÿÿ! B< P@B !B   B  y§"A1jH )BÀ !Aø  k­! ) 7    B B0 7 Aj$ ~# Ak"$   ~ E@B    Au"s k"­B  g"AÑ jH )BÀ A k­B0|BB  A H! ) 7    7 Aj$ f~# Ak"$   ~ E@B   ­B Að  g"AskH )BÀ A k­B0|! ) 7    7 Aj$ P~@ AÀ q@  A@j­!B ! E\r  AÀ  k­  ­"!  !   7    7Õ\n	~# Aà k"$  Bÿÿÿÿÿÿ?!\n  B! Bÿÿÿÿÿÿ?"B !\r B0§Aÿÿq!@@ B0§Aÿÿq"AÿÿkA~O@ AÿÿkA~K\r P Bÿÿÿÿÿÿÿÿÿ "BÀÿÿ T BÀÿÿ QE@ B ! P Bÿÿÿÿÿÿÿÿÿ "BÀÿÿ T BÀÿÿ QE@ B ! !  BÀÿÿ P@  P@Bàÿÿ !B ! BÀÿÿ !B !  BÀÿÿ P@  !B ! P@Bàÿÿ ! BÀÿÿ !  P@B !  P@B ! Bÿÿÿÿÿÿ?X@ AÐ j     P"yBÀ B  |§"AkHA k! )X"B !\r )P! Bÿÿÿÿÿÿ?V\r  A@k  \n  \n \nP"	yBÀ B  	|§"	AkH  	kAj! )H!\n )@!  j jAÿÿ k!@ \nB"B B" B "~" B"B "\n \rB"\r~|" T­  B1 Bÿÿÿÿ" Bÿÿÿÿ"~|" T­|  \r~|  Bþÿ" ~"  \n~|" T­   Bÿÿÿÿ"~|" T­||" T­|  \r~"  ~|" T­B  B |  B |" T­|   \r~" \n ~|"\r  ~|"  ~|"B   V­ \r T­  \rT­||B |" T­|    ~"\r  \n~|"B   \rT­B |"\n T­ \n B |" \nT­||"\n T­| \n  B "  ~|" T­|" T­|" \nT­|"BÀ B R@ Aj! B?!\n B B?! B B?! B! \n B! AÿÿN@ BÀÿÿ !B !~ A L@A k"Aÿ M@ A0j   Aÿ j"H A j   H Aj   O    O )0 )8B R­ )  )! )( )! ) ! )B ! Bÿÿÿÿÿÿ? ­B0 ! P B Y BQE@  B|"P­|!  BB R@ !   B|" T­|!   7    7 Aà j$ u~    ~  ~| B " B "~| Bÿÿÿÿ" Bÿÿÿÿ"~"B   ~|"B |  ~ Bÿÿÿÿ|"B |7   Bÿÿÿÿ B 7 D# Ak"$      BG ) !   )7   7  Aj$ ÿ~# A k"$  Bÿÿÿÿÿÿ?!~ B0Bÿÿ"§"Aø kAýM@ B  B<! Aø k­!@  Bÿÿÿÿÿÿÿÿ" BZ@ B|!  BR\r  B |!B   BÿÿÿÿÿÿÿV"!  ­ |@   P\r  BÿÿR\r  B  B<B! Bÿ AþK@B ! BÿAø Aø  P"" k"Að J@B ! B   BÀ  !A !  G@ Aj   A kH ) )B R!     O )B ) "B<! @ ­ Bÿÿÿÿÿÿÿÿ"BZ@  B|!  BR\r   B  |!   B    BÿÿÿÿÿÿÿV"!  ­! A j$  B B4  ¿W~@  ­B|BøÿÿÿAäÎ ( " ­|"BÿÿÿÿX@ §"? AtM\r \rAÏ A06 AAäÎ  6   Û(# Ak"\n$ @@@@@@@@@@@@  AôM@AÄÏ ( "A  AjAøq  AI"Av"v" Aq@@  AsAq j"At"AìÏ j"  (ôO"("F@AÄÏ  A~ wq6    6   6 Aj!   Ar6  j" (Ar6\r AÌÏ ( "M\r  @@   tA t" A   krqh"At"AìÏ j" (ôO" ("F@AÄÏ  A~ wq"6   6  6   Ar6   j"  k"Ar6   j 6  @ AxqAìÏ j!AØÏ ( ! A Avt"qE@AÄÏ   r6   (!  6  6  6  6  Aj! AØÏ  6 AÌÏ  6 \rAÈÏ ( "E\r hAt(ôQ"(Axq k! !@@ (" E@ (" E\r  (Axq k"   K"!    !  ! (!	  (" G@ ("  6   6 (" Aj ("E\r Aj!@ ! " Aj!  ("\r   Aj!  ("\r  A 6 A!  A¿K\r   Aj"Axq!AÈÏ ( "	E\r A!  AôÿÿM@ A& Avg" kvAq  AtkA>j!A  k!@@@ At(ôQ"E@A ! A !  A AvkA  AGt!@@ (Axq k" O\r  ! "\r A ! !    ("   AvAqj("F   !  At! "\r    rE@A !A t" A   kr 	q" E\r  hAt(ôQ!   E\r@  (Axq k" I!   !    !  ("   (" \r  E\r  AÌÏ (  kO\r  (!  (" G@ ("  6   6\n (" Aj ("E\r Aj!@ ! " Aj!  ("\r   Aj!  ("\r  A 6 	 AÌÏ ( " M@AØÏ ( !@   k"AO@  j" Ar6   j 6   Ar6   Ar6   j"   (Ar6A !A !AÌÏ  6 AØÏ  6  Aj!  AÐÏ ( "I@AÐÏ   k"6 AÜÏ AÜÏ ( "  j"6   Ar6   Ar6  Aj! A !  A/j"AÓ ( @A¤Ó ( A¨Ó B7 A Ó B 7 AÓ  \nAjApqAØªÕªs6 A°Ó A 6 AÓ A 6 A "j"A  k"q" M\r\nAüÒ ( "@AôÒ ( " j"	 M\r  	I\rAÓ -  Aq\r@@AÜÏ ( "@AÓ ! @  ( " M@    (jI\r  (" \r A T"AF\r !A Ó ( " Ak" q@  k  jA   kqj!  O\rAüÒ ( " @AôÒ ( " j" M\r   I\r T"  G\r  k q"T"  (   (jF\r ! @  AF\r   A0jO\r A¤Ó ( "  kjA  kq"TAF\r  j!  !  !  AG\rA ! A !  AG\rAÓ AÓ ( Ar6  T!A T!  AF\r  AF\r   M\r   k" A(jM\rAôÒ AôÒ (  j" 6 AøÒ (   I@AøÒ   6 @@@AÜÏ ( "@AÓ ! @   ( "  ("jF\r  (" \r AÔÏ ( " A    ME@AÔÏ  6 A ! AÓ  6 AÓ  6 AäÏ A6 AèÏ AÓ ( 6 AÓ A 6 @  At" AìÏ j"6ôO  6øO  Aj" A G\r AÐÏ  A(k" A  kAq"k"6 AÜÏ   j"6   Ar6   jA(6AàÏ A¬Ó ( 6   O\r   I\r   (Aq\r     j6AÜÏ  A  kAq" j"6 AÐÏ AÐÏ (  j"  k" 6    Ar6  jA(6AàÏ A¬Ó ( 6 AÔÏ (  K@AÔÏ  6   j!AÓ ! @@   ( "G@  (" \r  - AqE\rAÓ ! @@  ( " M@    (j"I\r  (! AÐÏ  A(k" A  kAq"k"6 AÜÏ   j"6   Ar6   jA(6AàÏ A¬Ó ( 6   A\' kAqjA/k"    AjI"A6 AÓ ) 7 AÓ ) 7AÓ  6 AÓ  Aj6 AÓ  6 AÓ A 6  Aj! @  A6  Aj!  Aj!   I\r   F\r   (A~q6   k"Ar6  6  AÿM@ AøqAìÏ j! AÄÏ ( "A Avt"qE@AÄÏ   r6     (!   6  6A!AA!  AÿÿÿM@ A& Avg" kvAq  AtrA>s!    6 B 7  AtAôÑ j!@@AÈÏ ( "A  t"qE@AÈÏ   r6   6   6 A  AvkA   AGt!  ( !@ "(Axq F\r  Av!  At!   Aqj"("\r   6  6A! ! ! A ("  6  6   6A ! A!A j 6   j  6 AÐÏ ( "  M\r AÐÏ    k"6 AÜÏ AÜÏ ( "  j"6   Ar6   Ar6  Aj! AÏ A06 A !    6     ( j6 A  kAqj"	 Ar6 A  kAqj"  	j"k!@AÜÏ (  F@AÜÏ  6 AÐÏ AÐÏ (  j"6   Ar6AØÏ (  F@AØÏ  6 AÌÏ AÌÏ (  j"6   Ar6  j 6  ("AqAF@ Axq! (!@ AÿM@ ("  F@AÄÏ AÄÏ ( A~ Avwq6    6   6 (!@  G@ (" 6  6@ (" Aj ("E\r Aj! @  ! "Aj!  ("\r  Aj!  ("\r  A 6 A ! E\r @ (" At"(ôQ F@ AôÑ j 6  \rAÈÏ AÈÏ ( A~  wq6 @  (F@  6  6 E\r  6 ("@  6  6 ("E\r   6  6  j"(!  j!  A~q6  Ar6  j 6  AÿM@ AøqAìÏ j!AÄÏ ( "A Avt"qE@AÄÏ   r6   (!  6  6  6  6A! AÿÿÿM@ A& Avg"kvAq AtrA>s!  6 B 7 AtAôÑ j!@@AÈÏ ( " A t"qE@AÈÏ    r6   6   6 A AvkA  AGt! ( ! @  "(Axq F\r Av!  At!   Aqj"(" \r   6  6  6  6 (" 6  6 A 6  6  6 	Aj! @ E\r @ ("At"(ôQ F@ AôÑ j  6   \rAÈÏ  	A~ wq"	6 @  (F@   6   6  E\r   6 ("@   6   6 ("E\r    6   6@ AM@   j" Ar6   j"   (Ar6  Ar6  j" Ar6  j 6  AÿM@ AøqAìÏ j! AÄÏ ( "A Avt"qE@AÄÏ   r6     (!   6  6   6  6A!  AÿÿÿM@ A& Avg" kvAq  AtrA>s!    6 B 7  AtAôÑ j!@@ 	A  t"qE@AÈÏ   	r6   6   6 A  AvkA   AGt!  ( !@ "(Axq F\r  Av!  At!   Aqj"("\r   6  6  6  6 ("  6  6 A 6  6   6 Aj! @ 	E\r @ ("At"(ôQ F@ AôÑ j  6   \rAÈÏ  A~ wq6 @  	(F@ 	  6 	  6  E\r   	6 ("@   6   6 ("E\r    6   6@ AM@   j" Ar6   j"   (Ar6  Ar6  j" Ar6  j 6  @ AxqAìÏ j!AØÏ ( ! A Avt" qE@AÄÏ   r6   (!   6   6   6   6AØÏ  6 AÌÏ  6  Aj!  \nAj$   @  E\r   Ak"  Ak( "Axq" j!@ Aq\r  AqE\r  ( "k"AÔÏ ( I\r   j! @@@AØÏ (  G@ (! AÿM@  ("G\rAÄÏ AÄÏ ( A~ Avwq6  (!  G@ (" 6  6 (" Aj ("E\r Aj!@ ! "Aj! ("\r  Aj! ("\r  A 6  ("AqAG\rAÌÏ   6   A~q6   Ar6   6   6  6A ! E\r @ ("At"(ôQ F@ AôÑ j 6  \rAÈÏ AÈÏ ( A~ wq6 @  (F@  6  6 E\r  6 ("@  6  6 ("E\r   6  6  O\r  ("AqE\r @@@@ AqE@AÜÏ (  F@AÜÏ  6 AÐÏ AÐÏ (   j" 6    Ar6 AØÏ ( G\rAÌÏ A 6 AØÏ A 6 AØÏ ( " F@AØÏ  6 AÌÏ AÌÏ (   j" 6    Ar6   j  6  Axq  j!  (! AÿM@ (" F@AÄÏ AÄÏ ( A~ Avwq6   6  6 (!  G@ (" 6  6 (" Aj ("E\r Aj!@ ! "Aj! ("\r  Aj! ("\r  A 6   A~q6   Ar6   j  6 A ! E\r @ ("At"(ôQ F@ AôÑ j 6  \rAÈÏ AÈÏ ( A~ wq6 @  (F@  6  6 E\r  6 ("@  6  6 ("E\r   6  6   Ar6   j  6   G\r AÌÏ   6   AÿM@  AøqAìÏ j!AÄÏ ( "A  Avt" qE@AÄÏ    r6   (!   6   6  6   6A!  AÿÿÿM@  A&  Avg"kvAq AtrA>s!  6 B 7 AtAôÑ j!@AÈÏ ( "A t"qE@AÈÏ   r6   6 A!A  A AvkA  AGt! ( !@ "(Axq  F\r Av! At!  Aqj"("\r   6A! !A!  !  (" 6  6A! A!A !  j 6   6   j 6 AäÏ AäÏ ( Ak"A 6 «   j!@@  ("Aq\r  AqE\r  ( " j!@@@   k" AØÏ ( G@  (! AÿM@   ("G\rAÄÏ AÄÏ ( A~ Avwq6   (!   G@  (" 6  6  ("  Aj  ("E\r  Aj!@ ! "Aj! ("\r  Aj! ("\r  A 6  ("AqAG\rAÌÏ  6   A~q6   Ar6  6   6  6A ! E\r @  ("At"(ôQ  F@ AôÑ j 6  \rAÈÏ AÈÏ ( A~ wq6 @   (F@  6  6 E\r  6  ("@  6  6  ("E\r   6  6@@@@ ("AqE@AÜÏ (  F@AÜÏ   6 AÐÏ AÐÏ (  j"6    Ar6  AØÏ ( G\rAÌÏ A 6 AØÏ A 6 AØÏ ( " F@AØÏ   6 AÌÏ AÌÏ (  j"6    Ar6   j 6  Axq j! (! AÿM@ (" F@AÄÏ AÄÏ ( A~ Avwq6   6  6 (!  G@ (" 6  6 (" Aj ("E\r Aj!@ ! "Aj! ("\r  Aj! ("\r  A 6   A~q6   Ar6   j 6 A ! E\r @ ("At"(ôQ F@ AôÑ j 6  \rAÈÏ AÈÏ ( A~ wq6 @  (F@  6  6 E\r  6 ("@  6  6 ("E\r   6  6   Ar6   j 6    G\r AÌÏ  6  AÿM@ AøqAìÏ j!AÄÏ ( "A Avt"qE@AÄÏ   r6   (!   6   6   6   6A! AÿÿÿM@ A& Avg"kvAq AtrA>s!   6  B 7 AtAôÑ j!@@AÈÏ ( "A t"qE@AÈÏ   r6    6    6 A AvkA  AGt! ( !@ "(Axq F\r Av! At!  Aqj"("\r    6   6    6    6 ("  6   6  A 6   6   6KA    AM!@@ U" \rA´Ó ( " @   Ao" A´Ì 6   AÍ A   H /"A\rjX"A 6  6  6  Aj! Aj"@   ü\n     6   B   A¸Í 6 A¼Ï A 6 A   Aj A¼Ï ( !A¼Ï A 6  AG@   # Ak"$  A÷ÿÿÿI@@ A\nM@   :  AxqAj"X! Aj" Axr6  6  6    (6   )7   ( !  Aj$    .   , A H@  (  ( V   (6   ) 7      /^­   (AÿÿÿÿqAkA\n  , "A H""  (  "kK@     j k  A   _   @  (    A H! @  j  ü\n    j!@  , A H@   6   Aÿ q:   jA :    ç# A k"$     j`AxqAj"\nX!  (     , A H!	@ E\r  E\r   	 ü\n  @ E\r  E\r   j  ü\n     j"k!@  F\r  E\r   j j  	j j ü\n     j j"jA :    6  6  \nAxr"6  6  )7   Aj\\ A j$ L A÷ÿÿÿO@ Aöÿÿÿ A\n  (AÿÿÿÿqAk  , A N" At"  K  AóÿÿÿK¯@@@  , "A N@A\n! A\nF\r   AjAÿ q:   ("  (AÿÿÿÿqAk"G\r !# A k"$    Aj`AxqAj"X!  (     , A H!@ "E\r  E\r    ü\n  @  F\r   k"E\r   j  j ü\n   A6  6  Axr"6  6  )7   Aj\\ A j$    6 !   Aj6  ( !    j" A :    :   /!   (  , " A H""M@   (AÿÿÿÿqAkA\n " kK@     j k  A   _   @  (    A H!  G@  j!  k"@  j  ü\n    A    jIA   Oj! @  j  ü\n    j!@  , A H@   6   Aÿ q:   jA :    ! Â# A k"$  A÷ÿÿÿI@  (AÿÿÿÿqAkA\n  , "A H" I@  (! Aøÿÿÿq"AjX!   "Aj"@   (     , A H ü\n    6  6  Aøÿÿÿk"6  6  )7   Aj\\ A j$      [!  Aj"@    ü\n   /"  (AÿÿÿÿqAkA\n  , "A H""M@  (    ! @   ü\n  @  , A H@   6   Aÿ q:   jA :         k  (  "A    _  É# A0k"$   6$  /6( ( !  ( , " A H"6     6  )$7  )7   Aj"(" Aj"("j[  (     , A H!  @   (  ü\n     j!  @   (  ü\n     jA :   A0j$ # A k"$ # Ak"$  Aj!@ Aj" A j"F\r  A N\r  A-:  A  k! Aj!    j Aj" (6   (6 Aj$    Aj (h A j$ # Ak"$     k[!   6  k" @    ü\n     jA :   A: @@ Aj" - E@A¼Ï A 6   nA¼Ï ( ! A¼Ï A 6   AF\rA    Aj$ ^# A k"$ # Ak"$  Aj Aj A j j Aj" (6   (6 Aj$    Aj (h A j$ µ    k"A	L@A= A  ArgkAÑ	lAv"  At(ðGIkAjH\r A¿=M@ AÎ M@ Aã M@ A	M@  A0r:   Aj  At/ H;   Aj AçM@  AÿÿqAä n"A0r:     Aä lkAÿÿqAt/ H;  Aj  k AM@  AÎ n"A0j:   Aj  AÎ lkk  l AÿÁ×/M@ Aÿ¬âM@  AÀ=n"A0j:   Aj  AÀ=lkl  m AÿëÜM@  AÂ×/n"A0j:   Aj  AÂ×/lkm  AÂ×/n"At/ H;   Aj  AÂ×/lkm!A 6   6 2   Aä n"At/ H;      Aä lkAt/ H;   Aj*   AÎ n"At/ H;    Aj  AÎ lkk*   AÀ=n"At/ H;    Aj  AÀ=lkl=# A k"$   ( !  A 6 B 7 B 7  A 6   \\ A j$ ]A¼Ï A 6 A"  AjA|q"	! A¼Ï ( !A¼Ï A 6 @ AG@  E\r @  A  ü   AjA   t 4 A¼Ï A 6   AkvA¼Ï ( ! A¼Ï A 6   AG@A      @  Ak"   ( Aj6 v@@  E\r   Ak" ( "Ak6  AG\r   Ak-  \r   Ak( "@A¼Ï A 6    	A¼Ï ( !A¼Ï A 6  AF\r  pA    0 AèÎ ( ! A¼Ï A 6   A¼Ï ( ! A¼Ï A 6 @  AG@A¼Ï A 6 A%AËA  A¼Ï ( ! A¼Ï A 6   AG\rA \rA¼Ï A 6 A%A¢\nA  A¼Ï ( ! A¼Ï A 6   AG\r A   ¸	# Ak"$ A    AM""   AjApq"   K"AqE@ Aj!A0 A°K\r A0 A°O@AÏ A06 A A A AjAxq AI"AjU"E\r  Ak! @ AqE@  ! Ak"( "	Axq AjApqAk"AA    kAMj"  k"k! 	AqE@  ( !   6    j6    (AqrAr6  j" (Ar6   ( AqrAr6    j" (Ar6   W@ ("AqE\r  Axq"  AjM\r    AqrAr6  j"   k"Ar6   j"   (Ar6  W Aj"E\r   6 A !A  ( ! Aj$  "    ! A !# A k"$ A¸Ó ( "E@AÌÓ Aô6 A¸Ó AÌÓ 6 AÌÓ !  AjAv"Aj!@@@@ " AÀ× F@A !  Aj"Aq\r  /" kAqA   K j" I@    k";   AÿÿqAtj"  ;  A ;   Aj"AqE\r A«6 A§6 Aã	6 A	 s   M\r  / !@ E@A¸Ó  AtAÀÓ j6   ;   A ;  A j$   A«6 A6 Aã	6A	 Ajs   / AtAÀÓ j!  !  ê@  AÀÓ I\r   AÀ× O\r   Ak!  Ak!A¸Ó ( "!@@@ " E\r   AÀ× F\r      /"AtjF@   /  j;    / "AtjF@   j;  E@A¸Ó  6    / ;   AÀÓ kAv;   / AtAÀÓ j!  !   AÀÓ kAv; A¸Ó  6   V       Vt E@  ( (F   F@A ("-  !@  ("-  " E\r    G\r @ - ! - " E\r Aj! Aj!   F\r    FÐ# AÐ k"$ @A  ( (F\r A  AèÉ AÊ |"E\r  ( "E\r AjA A8ü  A: K A6    6  6 A6D  Aj A ( (  (,"AF@  ($6  AF! AÐ j$   AÍ\r6 Aæ6 A£	6 A	 s # A@j"$     ( "Ak( "j!@ Ak( "( (F@A   !   "L@ B 7 A 6  6   6  6 B 7 B 7$ B 7, A 6< B74  Aj  AA  ( (  (\r B 7 A 6  6   6  6 B 7 B 7$ B 7, B 7 3 A 6< A: ;  Aj AA  ( ( A !@@ ((  (A  ($AFA  ( AFA  (,AF! (AG@ (,\r ( AG\r ($AG\r (! A@k$  v  ($"E@   6   6  A6$    (86@@  (  (8G\r   ( G\r   (AG\r   6  A: 6  A6   Aj6$   ( ((F@   }4   ( ((F@   }  ("      ( (    A: 5@   (G\r   A: 4@  ("E@  A6$   6   6 AG\r  (0AF\r  F@  ("AF@   6 !  (0AG\r AF\r    ($Aj6$  A: 6 @   ( z@  (G\r (AF\r  6   (  z@@ ( G@  (G\r AG\r A6   6 @ (,AF\r  A ;4  ("    A   ( (  - 5AF@ A6, - 4E\r A6,  6  ((Aj6( ($AG\r (AG\r A: 6  ("       ( ( ¤ @   ( z@  (G\r (AF\r  6   (  zE\r @ ( G@  (G\r AG\r A6   6  6   ((Aj6(@ ($AG\r  (AG\r  A: 6 A6,8    ( z@      ("        ( (     ( z@    C# Ak"$   ( 6    Aj  ( ( " @  (6  Aj$   ;@  Ak( "E\r  AÈÎ AøÊ |E\r   (   Ak( "  Ak  Aó Að7  A¸Í 6   ("Ak" ( Ak"6  A H@ AkV       V   (   $  #   kApq" $    # B AØ	{"ok":false,"error":"Ichki xato","pos":0} "} infinity \\u%04x -+   0X0x -0X+0X 0X-0x+0x 0x \\t Natija haqiqiy son emas Nolga bo\'lish mumkin emas %s:%d: %s vector \\r /emsdk/emscripten/system/lib/libcxxabi/src/private_typeinfo.cpp /emsdk/emscripten/system/lib/libcxxabi/src/fallback_malloc.cpp terminate_handler unexpectedly threw an exception nan \\n \')\' dan oldin son yetishmaydi Amal belgisi yetishmaydi Yopilmagan qavs: \')\' yetishmaydi Natija haqiqiy son emas: manfiy son kasr darajaga ko\'tarildi bad_array_new_length Ifoda bo\'sh Bo\'sh qavs: ichiga ifoda yozing basic_string %.15g inf \\f terminate_handler unexpectedly returned std::bad_alloc \\b Ifoda tugallanmagan: son yoki \'(\' kutilmoqda ^ \\\\ U+%04X \\x%02X NAN INF catching a class without an object? __cxa_guard_acquire detected recursive initialization: do you have a function-local static variable whose initialization depends on that function? ","pos": / . * (null)  belgi) Natija juda katta (to\'lib ketish)  daraja) Ortiqcha yopuvchi qavs \')\' Ortiqcha amal belgisi \' Noto\'g\'ri son: \' Noma\'lum belgi: \' Son juda katta: \' \\" {"ok":true,"result":" {"ok":false,"error":" Ifoda juda uzun (ko\'pi bilan  Ifoda juda chuqur ichma-ich (ko\'pi bilan  °%  ´  *N12_GLOBAL__N_19CalcErrorE    A     ²      þ+eGg@      8C  úþB.v¿:;¼÷½½ýÿÿÿÿß?<TUUUUÅ?+ÏUU¥?Ð¤g?      ÈBï9úþB.æ?$Äÿ½¿Î?µô×k¬?ÌPFÒ«²?:Nà×U? AÂð?n¿O;<53û©=öï?]ÜØ`q¼aw>ìï?Ñfz^¼nèãï?ög5RÒ<tÓ°Ùï?úù#Î¼ÞöÝ)kÐï?aÈæaN÷`<ÈuEÇï?Ó3[ä£<óÆÊ>¾ï?m{]¦<ùlXµï?üïýµ<÷Gr+¬ï?Ñ/p=¾><¢ÑÓ2ì£ï?n4j¼Óþ¯fï?½/*RV¼Q[Ðï?UêNïP¼Ì1lÀ½ï?ôÕ¹#É¼à-©®ï?¯U\\éãÓ<Q¥Èzï?H¥ê¼{Q}<¸rï?=2ÞUð¼ê8ùjï?¿S?<uËoë[cï?&ëvÙ¼Ô\\à[ï?`/:>÷ì<ª¹h1Tï?8Ëç¼Ùü"PMï?Ã¦DAo<Öb;Fï?}ä°z<Ü}I?ï?¨¨ãý<8bunz8ï?}Htò^<?¦²OÎ1ï?òç+G<Ý|âeE+ï?^q?{¸¼cõáß$ï?1«	má÷<áÞõï?ú¿o!=¼ÙÚÐï?´\nr7<ä¦ï?ËÎn<V/>©¯ï?¶«°MuM<·1\nþï?Lt¬âB<1ØLüpï?JøÓ]9Ý<ÿd²üî?[;£¼ñ_Åöî?hPKÌíJ¼Ë©:7§ñî?-Qø¼fØm®ìî?Ò6>èÑq¼÷å4Ûçî?Î³¼å¨Ã-ãî?mL*§H<"4L¦Þî?i(z`¼¬EÚî?[H§X¼*.÷!\nÖî?Ig,|¼¨PÙõÑî?¬Â`ícC<-a`Îî?ïd;	f<W íAÊî?y¡ÚáÌn<Ð<Áµ¢Æî?0?ÿ<ÞÓ×ð*Ãî?°¯z»Îv<\'*6ÕÚ¿î?wàTë½<\rÝý²¼î?£q 4¼§,v²¹î?I£ÜÌÞ¼BfÏ¢Ú¶î?_8½ÆÞx¼OV+´î?ö\\{ìF¼]Ê¤±î?×ý5<Ú\'µ6G¯î?/·{<ýÇÔ­î?	Tâác<)THÝ«î?êÆPÇ4<·FY&©î?5Àd+æ2<H!­o§î?vaJä¼	Üv¹á¥î?¨Mï;Å3¼U:°~¤î?®é+xS¼ ÃÌ4F£î?XXVxÝÎ¼%"U8¢î?d~ªW<s©LÔU¡î?("^¿ï³¼Í;f î?¹4­j¼¿Úu î?î©m¸ïgc¼/e<²î?QàT=Ü¼Qù}î?Ï>Z~dx¼t_ìèuî?°}ÀJî¼t¥Hî?æU2¼ÉgBVëî?ÓÔ	^Ë<?]ÞOi î?¥M¹Ü2{¼ës¡î?kÀgTýì<2Á0í¡î?UlÖ«áëe<bNÏ6ó¢î?BÏ³/Å¡¼>T\'¤î?47;ñ¶i¼ÎL¥î?ÿ:^¼­Ç#F§î?nWrØPÔ¼íDÙ¨î? [g­<fÙÇªî?´êðÁ/·<Û *Bå¬î?ÿçÅ`¶e¼Dµ2¯î?D_óYö{<6w®±î?=§	¼Æÿ[´î?)l¸©]¼åÅÍ°7·î?Y¹|ù#l¼RÈËDºî?ªùô"CC¼PNÞ½î?Kf×lÊ¼ºÊpñÀî?\'Î+ü¯q<ð£Äî?»s\ná5Òm<##ãcÈî?c"b"Å¼eå]{fÌî?Õ1âã<3-JìÐî?»¼ÓÑ»¼]%>²Õî?Ò1î1Ì<X³0Ùî?³Zsni<¿ýyUkÞî?´Íß¼zóÓ¿kãî?3Ëw<­ÓZèî?úÙÑJ{¼f¶)îî?º®ÜVÙÃU¼ûO¸¢óî?@ö¦=¤¼:Yårùî?4­8ôÖh¼G^ûòvÿî?5Xkâî¼J¡0°ï?ÍÝ_\n×ÿt<ÒÁKï?¬úû½¼	×[Âï?³¯0®ns<RÝï?ý\\2ã<zÐÿ_« ï?¬Y	Ñà<KÑW.ñ\'ï?gN8¯Íc<µçm/ï?hl,kg<iïÜ 7ï?ÒµÌ¼úÃ]U?ï?oúÿ?]­¼|J-Gï?I©u8®\r¼ò\rOï?§=¦£t<¤ûÜXï?"@ ¼Éã`ï?¬ÁÕPZ<2Ûæiï?Kk¬Y:<`´ó!sï?>´!Õ¼_{3|ï?É\rG;¹*¼)¡õFï?Ó:`¶t<ö?ç.ï?qrQìÅ<LÇûQï?ðÓ÷¼Ú¤¢¯¤ï?}t#â®¼ñg-H¯ï? ªA¼Ã<\'Zaîºï?2ë©Ã+<ºk7+Åï?îÑ1©d<@En[vÐï?íã;äº7¼¾­ýÛï?ÍM;w<ØÁçï?Ì`AÁS<ñq+Âóï? 8úþB.æ?0gÇWó.=      à¿`UUUUUå¿     à?NUYé?z¤)UUUå¿éEH[Iò¿Ã?&+ ð?      ö? Aá#È¹ò,Ö¿V7($´ú<     ö? A$X¿½ÑÕ¿ ÷àØ¥½     `ö? A¡$XEwvÕ¿mP¶Õ¤b#½     @ö? AÁ$ø-­Õ¿Õg°äæ¼      ö? Aá$xw_¾Ô¿à>)i½      ö? A%`ÂaÔ¿ÌLH/Ø=     àõ? A¡%¨0Ô¿:íóBÜ<     Àõ? AÁ%HiUL¦Ó¿`QÆ± =      õ? Aá%ÝGÓ¿ÅÔMY%=     õ? A& áºâèÒ¿Ø+·{&=     `õ? A¡&ÞZÒ¿?°Ï¶Ê=     `õ? AÁ&ÞZÒ¿?°Ï¶Ê=     @õ? Aá&xÏûA)Ò¿vÚS($Z½      õ? A\'iÁÈÑ¿Tçh¼¯½      õ? A¡\'¨««\\gÑ¿ð¨3Æ=     àô? AÁ\'H®ùÑ¿fZýÄ¨&½     Àô? Aá\'sâ$£Ð¿ô~îk½      ô? A(Ð´%@Ð¿-ô¸6ð¼      ô? A¡(Ð´%@Ð¿-ô¸6ð¼     ô? AÁ(@^m¹Ï¿<«*W\r=     `ô? Aá(`ÜË­ðÎ¿$¯·&+=     @ô? A)ð*n\'Î¿ÿ?TO/½      ô? A¡)ÀOk!\\Í¿hÊ»º!=      ô? AÁ) Ç÷Ì¿4hOy\'=      ô? Aá) Ç÷Ì¿4hOy\'=     àó? A*-tÂË¿·1°N=     Àó? A¡*ÀNÉóÊ¿fÍ?cNº<      ó? AÁ*°â¼#Ê¿êÁFÜd%½      ó? Aá*°â¼#Ê¿êÁFÜd%½     ó? A+PôZRÉ¿ãÔÁÙÑ*½     `ó? A¡+Ð e È¿	úÛ¿½+=     @ó? AÁ+à«Ç¿XJSrÛ+=     @ó? Aá+à«Ç¿XJSrÛ+=      ó? A,ÐçÖÆ¿fâ²£jä½      ó? A¡,§p0ÿÅ¿9PC½      ó? AÁ,§p0ÿÅ¿9PC½     àò? Aá,°¡ãå&Å¿[Þ ½     Àò? A-Ël+MÄ¿<x5aÁ=     Àò? A¡-Ël+MÄ¿<x5aÁ=      ò? AÁ- üqÃ¿:T\'Mxñ<     ò? Aá-ðøRÂ¿Äq0$½     `ò? A.`/Õ*·Á¿£¤.½     `ò? A¡.`/Õ*·Á¿£¤.½     @ò? AÁ.Ð|~×À¿ô[èi\n=     @ò? Aá.Ð|~×À¿ô[èi\n=      ò? A/àÛ1ì¿¿ò3£\\Tu%½      ò? A¢/+n\'¾¿< ð*,4*=      ò? AÂ/+n\'¾¿< ð*,4*=     àñ? Aá/À[T^¼¿¾_XW½     Àñ? A0àJ:mº¿Èª[è59%=     Àñ? A¡0àJ:mº¿Èª[è59%=      ñ? AÁ0 1ÖEÃ¸¿hV/M)|=      ñ? Aá0 1ÖEÃ¸¿hV/M)|=     ñ? A1`åÒð¶¿Ús3É7&½     `ñ? A¡1 ?µ¿W^Æa[=     `ñ? AÁ1 ?µ¿W^Æa[=     @ñ? Aá1à×A³¿ßùÌÚ^,=     @ñ? A2à×A³¿ßùÌÚ^,=      ñ? A¡2£î6e±¿	£v^|=      ñ? AÁ2À0\n¯¿6Y-=      ñ? Aá2À0\n¯¿6Y-=     àð? A3qÝB«¿LpÖåz=     àð? A¡3qÝB«¿LpÖåz=     Àð? AÁ3À2öXt§¿î¡ò4Fü,½     Àð? Aá3À2öXt§¿î¡ò4Fü,½      ð? A4Àþ¹£¿ªþ&õ·õ<      ð? A¡4Àþ¹£¿ªþ&õ·õ<     ð? AÂ4x¿ä	~|&)½     ð? Aâ4x¿ä	~|&)½     `ð? A5Õ¹¿9¦úT(½     @ð? A¢5ü°¨À¿¦Óö|ß¼     @ð? AÂ5ü°¨À¿¦Óö|ß¼      ð? Aâ5k*à¿ä@Ú\r?â½      ð? A6k*à¿ä@Ú\r?â½      ð? A¶6ð? AÕ6Àï? Aâ6u?è+kÇ½     ï? A7XV ?Ò÷â[Ü#½     @ï? A¢7É(%I?4Z2º *½      ï? AÁ7@ç]A ?S×ñ\\À=     Àî? Aâ7.Ô®f¤?(ý½us,½     î? A8Àª¨?}&ZÐy½     @î? A¡8ÀÝÍsË¬?(ØGòh½      î? AÁ8ÀÀ1ê®?{;ÉO>½     àí? Aá8`FÑ;±?\rV]2%½      í? A9àÑ§õ½³?×NÛ¥^È,=     `í? A¡9 MZéµ?]<i,½     @í? AÁ9Àê\nÓ ·?2í©ì<      í? Aá9@Y]^3¹?ÚG½:\\#=     Àì? A:`­Èj»?åh÷+½      ì? A¡:@¼X¼?Ó¬ZÆÑF&=     `ì? AÁ: \n9Ç¾?àEæ¯hÀ-½     @ì? Aá:àÛ9è¿?ý\n¡OÖ4%½      ì? A;à\'Á?ò-Îxï!=     àë? A¡;ð#~+ªÁ?48D§,=      ë? AÁ;aÑÂ?¡´Ël=     ë? Aá;°üeÃ?rK#¨/Æ<     @ë? A<°3=Ä?x¶ýTy%=      ë? A¡<°¡äå\'Å?Ç}iåè3&=     àê? AÁ<¾NWÆ?x.<,Ï=     Àê? Aá<puðÆ?á!å%½      ê? A=PDÇ?Cpf½     `ê? A¢=9ë¯¾È?Ñ,éªT=½     @ê? AÂ=÷ÜZZÉ?oÿ X(ò=      ê? Aá=à<íÊ?i!VPCr(½     àé? A>Ð[WØ1Ë?ªá¬N5½     Àé? A¡>à;8ÐË?¶TYÄK-½      é? AÁ>ðÆûoÌ?Ò+Årìñ¼     `é? Aá>Ô°=±Í?5°÷*ÿ*½     @é? A?çÿSÎ?0ôA`\'Â<      é? A¢?Ýä­õÎ?»e!Ê¼      é? AÁ?°³lÏ?0ßÊìË=     Àè? Aá?XM`8qÐ?NíÛø<      è? AÀ `ag-ÄÐ?éê<\'=     è? A¡À è\'Ñ?ð¥c!,½     `è? AÁÀ ø¬Ë\\kÑ?¥÷Í+=     @è? AáÀ hZc¿Ñ?·½GQí¦,=      è? AÁ ¸mEÒ?êºFºÞ\n=     àç? A¡Á Ü|ð¾Ò?ôPJú*=     Àç? AÁÁ `ÓáñÓ?¸<!Ózâ(½      ç? AáÁ ¾vgkÓ?Èwñ°Ín=     ç? AÂ 03wRÂÓ?\\½¶T;=     `ç? A¡Â èÕ#´Ô?àì6ä=     @ç? AÁÂ ÈqÂqÔ?uÖg	Î\'/½      ç? AáÂ 0àÉÔ?¤Ø\n .½      ç? AÃ  8®"Õ?YÇdp¾.=     àæ? A¡Ã ÐÈS÷{Õ?ï@]îí­=     Àæ? AÁÃ `Yß½ÕÕ?Üe¤*\n½Ñt W½*pRÿÿ>\'\n   d   è  \'    @B   áõ5q kÿÿÿÎûÿÿ¿ÿÿ            	             \n\n\n  	  	       AáÄ !         \r \r   	   	    AÅ  A§Å         	        AÕÅ  AáÅ        	        AÆ  AÆ         	             AÒÆ          	 AÇ  AÇ         	        A½Ç  AÉÇ         	         0123456789ABCDEF    \n   d   è  \'    @B   áõ Ê;        00010203040506070809101112131415161718192021222324252627282930313233343536373839404142434445464748495051525354555657585960616263646566676869707172737475767778798081828384858687888990919293949596979899Ø%  ô$  H\'  N10__cxxabiv116__shim_type_infoE    Ø%  $%  è$  N10__cxxabiv117__class_type_infoE   Ø%  T%  è$  N10__cxxabiv117__pbase_type_infoE   Ø%  %  H%  N10__cxxabiv119__pointer_type_infoE     %  &   \'   (   )   *   +   ,   -       ø%  &   .   (   )   *   /   0   1   Ø%  &  %  N10__cxxabiv120__si_class_type_infoE        &     2   3       l&     4   5   °%  \\&  St9exception    Ø%  x&  &  St20bad_array_new_length    Ø%   &  T&  St9bad_alloc        Ä&     6   7   Ø%  Ð&  T&  St11logic_error     ô&     8   7   Ø%   \'  Ä&  St12length_error        (\'     9   7   Ø%  4\'  Ä&  St12out_of_range    °%  P\'  St9type_info AàÎ 	¤\'  À+ $')}function getBinarySync(file){return file}async function getWasmBinary(binaryFile){return getBinarySync(binaryFile)}async function instantiateArrayBuffer(binaryFile,imports){try{var binary=await getWasmBinary(binaryFile);var instance=await WebAssembly.instantiate(binary,imports);return instance}catch(reason){err(`failed to asynchronously prepare wasm: ${reason}`);abort(reason)}}async function instantiateAsync(binary,binaryFile,imports){return instantiateArrayBuffer(binaryFile,imports)}function getWasmImports(){var imports={env:wasmImports,wasi_snapshot_preview1:wasmImports};return imports}var callRuntimeCallbacks=callbacks=>{while(callbacks.length>0)callbacks.shift()(Module)};var onPostRuns=[];var onPreRuns=[];var stackRestore=val=>__emscripten_stack_restore(val);var stackSave=()=>_emscripten_stack_get_current();var HEAP8;var HEAPU32;class ExceptionInfo{constructor(excPtr){this.excPtr=excPtr;this.ptr=excPtr-24}set_type(type){HEAPU32[this.ptr+4>>2]=type}get_type(){return HEAPU32[this.ptr+4>>2]}set_destructor(destructor){HEAPU32[this.ptr+8>>2]=destructor}get_destructor(){return HEAPU32[this.ptr+8>>2]}set_caught(caught){caught=caught?1:0;HEAP8[this.ptr+12]=caught}get_caught(){return HEAP8[this.ptr+12]!=0}set_rethrown(rethrown){rethrown=rethrown?1:0;HEAP8[this.ptr+13]=rethrown}get_rethrown(){return HEAP8[this.ptr+13]!=0}init(type,destructor){this.set_adjusted_ptr(0);this.set_type(type);this.set_destructor(destructor)}set_adjusted_ptr(adjustedPtr){HEAPU32[this.ptr+16>>2]=adjustedPtr}get_adjusted_ptr(){return HEAPU32[this.ptr+16>>2]}}var exceptionCaught=[];var uncaughtExceptionCount=0;var exceptionLast=null;var setTempRet0=val=>__emscripten_tempret_set(val);var findMatchingCatch=args=>{var thrown=exceptionLast?.excPtr;if(!thrown){setTempRet0(0);return 0}var info=new ExceptionInfo(thrown);info.set_adjusted_ptr(thrown);var thrownType=info.get_type();if(!thrownType){setTempRet0(0);return thrown}for(var caughtType of args){if(!caughtType||caughtType===thrownType)break;var adjusted_ptr_addr=info.ptr+16;if(___cxa_can_catch(caughtType,thrownType,adjusted_ptr_addr)){setTempRet0(caughtType);return thrown}}setTempRet0(thrownType);return thrown};var __Unwind_RaiseException=ex=>{throw ex};var __Unwind_Resume=ex=>{throw ex};var HEAPU8;var abortOnCannotGrowMemory=()=>{abort("OOM")};var wasmTableMirror=[];var getWasmTableEntry=funcPtr=>{var func=wasmTableMirror[funcPtr];if(!func)wasmTableMirror[funcPtr]=func=wasmTable.get(funcPtr);return func};var UTF8Decoder=globalThis.TextDecoder&&new TextDecoder;var findStringEnd=(heapOrArray,idx,maxBytesToRead,ignoreNul)=>{var maxIdx=idx+maxBytesToRead;if(ignoreNul)return maxIdx;while(heapOrArray[idx]&&!(idx>=maxIdx))++idx;return idx};var UTF8ArrayToString=(heapOrArray,idx=0,maxBytesToRead,ignoreNul)=>{var endPtr=findStringEnd(heapOrArray,idx,maxBytesToRead,ignoreNul);if(endPtr-idx>16&&heapOrArray.buffer&&UTF8Decoder)return UTF8Decoder.decode(heapOrArray.subarray(idx,endPtr));var str="";while(idx<endPtr){var u0=heapOrArray[idx++];if(!(u0&128)){str+=String.fromCharCode(u0);continue}var u1=heapOrArray[idx++]&63;if((u0&224)==192){str+=String.fromCharCode((u0&31)<<6|u1);continue}var u2=heapOrArray[idx++]&63;if((u0&240)==224)u0=(u0&15)<<12|u1<<6|u2;else u0=(u0&7)<<18|u1<<12|u2<<6|heapOrArray[idx++]&63;if(u0<65536)str+=String.fromCharCode(u0);else{var ch=u0-65536;str+=String.fromCharCode(55296|ch>>10,56320|ch&1023)}}return str};var UTF8ToString_cache={};var UTF8ToString=(ptr,maxBytesToRead,ignoreNul)=>{var useCache=maxBytesToRead==null&&ptr>=1024&&ptr<10077;if(useCache){var rtn=UTF8ToString_cache[ptr];if(rtn!=null)return rtn}rtn=ptr?UTF8ArrayToString(HEAPU8,ptr,maxBytesToRead,ignoreNul):"";if(useCache)UTF8ToString_cache[ptr]=rtn;return rtn};var getCFunc=ident=>{var func=Module["_"+ident];return func};var stackAlloc=sz=>__emscripten_stack_alloc(sz);var lengthBytesUTF8=str=>{var len=0;for(var i=0;i<str.length;++i){var u=str.codePointAt(i);if(u<=127)len++;else if(u<=2047)len+=2;else if(u<=65535)len+=3;else{len+=4;i++}}return len};var stringToUTF8Array=(str,heap,outIdx,maxBytesToWrite)=>{if(!(maxBytesToWrite>0))return 0;var startIdx=outIdx;var endIdx=outIdx+maxBytesToWrite-1;for(var i=0;i<str.length;++i){var u=str.codePointAt(i);if(u<=127){if(outIdx>=endIdx)break;heap[outIdx++]=u}else if(u<=2047){if(outIdx+1>=endIdx)break;heap[outIdx++]=192|u>>6;heap[outIdx++]=128|u&63}else if(u<=65535){if(outIdx+2>=endIdx)break;heap[outIdx++]=224|u>>12;heap[outIdx++]=128|u>>6&63;heap[outIdx++]=128|u&63}else{if(outIdx+3>=endIdx)break;heap[outIdx++]=240|u>>18;heap[outIdx++]=128|u>>12&63;heap[outIdx++]=128|u>>6&63;heap[outIdx++]=128|u&63;i++}}heap[outIdx]=0;return outIdx-startIdx};var stringToUTF8=(str,outPtr,maxBytesToWrite)=>stringToUTF8Array(str,HEAPU8,outPtr,maxBytesToWrite);var stringToUTF8OnStack=str=>{var size=lengthBytesUTF8(str)+1;var ret=stackAlloc(size);stringToUTF8(str,ret,size);return ret};var writeArrayToMemory=(array,buffer)=>{HEAP8.set(array,buffer)};var ccall=(ident,returnType,argTypes,args)=>{var toC={string:str=>{var ret=0;if(str!==null&&str!==void 0&&str!==0)ret=stringToUTF8OnStack(str);return ret},array:arr=>{var ret=stackAlloc(arr.length);writeArrayToMemory(arr,ret);return ret}};function convertReturnValue(ret){if(returnType==="string")return UTF8ToString(ret);if(returnType==="boolean")return Boolean(ret);return ret}var func=getCFunc(ident);var cArgs=[];var stack=0;if(args)for(var i=0;i<args.length;i++){var converter=toC[argTypes[i]];if(converter){if(!stack)stack=stackSave();cArgs[i]=converter(args[i])}else cArgs[i]=args[i]}var ret=func(...cArgs);ret=function(ret){if(stack)stackRestore(stack);return convertReturnValue(ret)}(ret);return ret};if(Module["noExitRuntime"])Module["noExitRuntime"];if(Module["print"])Module["print"];if(Module["printErr"])err=Module["printErr"];if(Module["arguments"])Module["arguments"];if(Module["thisProgram"])Module["thisProgram"];var preInit=Module["preInit"];if(preInit){if(typeof preInit==="function")Module["preInit"]=preInit=[preInit];while(preInit.length>0)preInit.shift()()}Module["cwrap"]=(ident,returnType,argTypes,opts)=>{var numericArgs=!argTypes||argTypes.every(type=>type==="number"||type==="boolean");var numericRet=returnType!=="string";if(numericRet&&numericArgs&&!opts)return getCFunc(ident);return(...args)=>ccall(ident,returnType,argTypes,args)};var _setThrew,__emscripten_tempret_set,__emscripten_stack_restore,__emscripten_stack_alloc,_emscripten_stack_get_current,___cxa_increment_exception_refcount,___cxa_decrement_exception_refcount,___cxa_can_catch,___cxa_get_exception_ptr,wasmMemory,wasmTable;function assignWasmExports(wasmExports){Module["_evaluate"]=wasmExports["evaluate"];_setThrew=wasmExports["setThrew"];__emscripten_tempret_set=wasmExports["_emscripten_tempret_set"];__emscripten_stack_restore=wasmExports["_emscripten_stack_restore"];__emscripten_stack_alloc=wasmExports["_emscripten_stack_alloc"];_emscripten_stack_get_current=wasmExports["emscripten_stack_get_current"];___cxa_increment_exception_refcount=wasmExports["__cxa_increment_exception_refcount"];___cxa_decrement_exception_refcount=wasmExports["__cxa_decrement_exception_refcount"];___cxa_can_catch=wasmExports["__cxa_can_catch"];___cxa_get_exception_ptr=wasmExports["__cxa_get_exception_ptr"];wasmMemory=wasmExports["memory"];wasmTable=wasmExports["__indirect_function_table"]}var wasmImports={__cxa_begin_catch:ptr=>{var info=new ExceptionInfo(ptr);if(!info.get_caught()){info.set_caught(true);uncaughtExceptionCount--}info.set_rethrown(false);exceptionCaught.push(info);return ___cxa_get_exception_ptr(ptr)},__cxa_end_catch:()=>{_setThrew(0,0);var info=exceptionCaught.pop();___cxa_decrement_exception_refcount(info.excPtr);exceptionLast=null},__cxa_find_matching_catch_2:()=>findMatchingCatch([]),__cxa_find_matching_catch_3:arg0=>findMatchingCatch([arg0]),__cxa_find_matching_catch_4:(arg0,arg1)=>findMatchingCatch([arg0,arg1]),__cxa_throw:(ptr,type,destructor)=>{var info=new ExceptionInfo(ptr);info.init(type,destructor);___cxa_increment_exception_refcount(ptr);ptr=exceptionLast=new CppException(ptr);uncaughtExceptionCount++;__Unwind_RaiseException(ptr)},__resumeException:ptr=>{ptr=exceptionLast??=new CppException(ptr);__Unwind_Resume(ptr)},_abort_js:()=>abort(""),emscripten_resize_heap:requestedSize=>{HEAPU8.length;requestedSize>>>=0;abortOnCannotGrowMemory()},invoke_ddi:function(index,a1,a2){var sp=stackSave();try{return getWasmTableEntry(index)(a1,a2)}catch(e){stackRestore(sp);if(!(e instanceof EmscriptenEH))throw e;_setThrew(1,0)}},invoke_di:function(index,a1){var sp=stackSave();try{return getWasmTableEntry(index)(a1)}catch(e){stackRestore(sp);if(!(e instanceof EmscriptenEH))throw e;_setThrew(1,0)}},invoke_ii:function(index,a1){var sp=stackSave();try{return getWasmTableEntry(index)(a1)}catch(e){stackRestore(sp);if(!(e instanceof EmscriptenEH))throw e;_setThrew(1,0)}},invoke_iii:function(index,a1,a2){var sp=stackSave();try{return getWasmTableEntry(index)(a1,a2)}catch(e){stackRestore(sp);if(!(e instanceof EmscriptenEH))throw e;_setThrew(1,0)}},invoke_iiii:function(index,a1,a2,a3){var sp=stackSave();try{return getWasmTableEntry(index)(a1,a2,a3)}catch(e){stackRestore(sp);if(!(e instanceof EmscriptenEH))throw e;_setThrew(1,0)}},invoke_v:function(index){var sp=stackSave();try{getWasmTableEntry(index)()}catch(e){stackRestore(sp);if(!(e instanceof EmscriptenEH))throw e;_setThrew(1,0)}},invoke_vi:function(index,a1){var sp=stackSave();try{getWasmTableEntry(index)(a1)}catch(e){stackRestore(sp);if(!(e instanceof EmscriptenEH))throw e;_setThrew(1,0)}},invoke_vii:function(index,a1,a2){var sp=stackSave();try{getWasmTableEntry(index)(a1,a2)}catch(e){stackRestore(sp);if(!(e instanceof EmscriptenEH))throw e;_setThrew(1,0)}},invoke_viii:function(index,a1,a2,a3){var sp=stackSave();try{getWasmTableEntry(index)(a1,a2,a3)}catch(e){stackRestore(sp);if(!(e instanceof EmscriptenEH))throw e;_setThrew(1,0)}},invoke_viiii:function(index,a1,a2,a3,a4){var sp=stackSave();try{getWasmTableEntry(index)(a1,a2,a3,a4)}catch(e){stackRestore(sp);if(!(e instanceof EmscriptenEH))throw e;_setThrew(1,0)}},llvm_eh_typeid_for:type=>type};async function run(){preRun();var setStatus=Module["setStatus"];if(setStatus){setStatus("Running...");await new Promise(resolve=>setTimeout(resolve,1));setTimeout(setStatus,1,"")}if(ABORT)return;initRuntime();Module["onRuntimeInitialized"]?.();postRun()}var wasmExports;(async function(){function receiveInstance(instance){wasmExports=instance.exports;assignWasmExports(wasmExports);updateMemoryViews();return wasmExports}var info=getWasmImports();var instantiateWasm=Module["instantiateWasm"];if(instantiateWasm)return new Promise(resolve=>{instantiateWasm(info,(inst,mod)=>{0;resolve(receiveInstance(inst))})});wasmBinaryFile??=findWasmBinary();var result=await instantiateAsync(0,wasmBinaryFile,info);result.module;return receiveInstance(result.instance)})().then(()=>run());
+
+</script>
+</body>
+</html>
