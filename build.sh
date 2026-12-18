@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# build.sh — calc.cpp + shell.html -> calculator.html (bitta fayl, Wasm ichiga joylangan)
+# build.sh — calc.cpp + shell.html -> index.html (bitta fayl, Wasm ichiga joylangan)
 set -euo pipefail
 
 cd "$(dirname "$0")"
@@ -36,7 +36,7 @@ em++ calc.cpp -O2 -std=c++17 -fexceptions \
   -sENVIRONMENT=web \
   -sMINIFY_HTML=0 \
   --shell-file shell.html \
-  -o calculator.html
+  -o index.html
 
-size=$(wc -c < calculator.html)
-echo "Tayyor: calculator.html — $size bayt (~$(( (size + 1023) / 1024 )) KB)"
+size=$(wc -c < index.html)
+echo "Tayyor: index.html — $size bayt (~$(( (size + 1023) / 1024 )) KB)"

@@ -1,7 +1,11 @@
 # Kalkulyator: C++ → WebAssembly
 
+## Jonli demo
+
+https://dilnoza08karamatova-get.github.io/wasm-calc/
+
 Hisoblash dvigateli C++17 da yozilgan (recursive descent parser), Emscripten bilan WebAssembly'ga
-kompilyatsiya qilinadi va bitta `calculator.html` faylga joylanadi. Server ham, internet ham kerak emas.
+kompilyatsiya qilinadi va bitta `index.html` faylga joylanadi. Server ham, internet ham kerak emas.
 
 ## Papka tuzilmasi
 
@@ -10,11 +14,13 @@ kompilyatsiya qilinadi va bitta `calculator.html` faylga joylanadi. Server ham, 
 | `calc.cpp` | Hisoblash dvigateli: Lexer → Parser → JSON. JS uchun yagona funksiya: `evaluate` |
 | `shell.html` | Interfeys (HTML + CSS + JS). Emscripten shablon sifatida ishlatadi |
 | `build.sh` | Build skripti (`em++`) |
-| `calculator.html` | Tayyor natija: interfeys + Wasm bitta faylda |
+| `index.html` | Tayyor natija: interfeys + Wasm bitta faylda (GitHub Pages bosh sahifasi) |
+| `.nojekyll` | GitHub Pages fayllarni Jekyll'siz, o'zgartirmasdan tarqatishi uchun |
+| `code-view.html` | Manba kodini rangli ko'rinishda ko'rsatadigan sahifa |
 
 ## Ishga tushirish
 
-`calculator.html` ni ikki marta bosing (yoki `xdg-open calculator.html`). Fayl `file://` orqali ishlaydi.
+`index.html` ni ikki marta bosing (yoki `xdg-open index.html`). Fayl `file://` orqali ishlaydi.
 
 ## emsdk o'rnatish (sudo'siz)
 
@@ -35,19 +41,19 @@ Ichida quyidagi buyruq bor (Emscripten 7.0.5 da barcha flaglar o'zgarishsiz ishl
 ```bash
 em++ calc.cpp -O2 -std=c++17 -fexceptions -sSINGLE_FILE=1 -sEXPORTED_FUNCTIONS=_evaluate \
      -sEXPORTED_RUNTIME_METHODS=cwrap -sFILESYSTEM=0 -sENVIRONMENT=web -sMINIFY_HTML=0 \
-     --shell-file shell.html -o calculator.html
+     --shell-file shell.html -o index.html
 ```
 
 `em++` PATH'da bo'lmasa, `build.sh` uni `$EMSDK`, `~/emsdk` va `$HOME` ichidan qidiradi.
 
 ### Wasm'ni alohida fayl qilish
 
-`-sSINGLE_FILE=1` ni olib tashlang. Natijada `calculator.html`, `calculator.js` va `calculator.wasm`
+`-sSINGLE_FILE=1` ni olib tashlang. Natijada `index.html`, `index.js` va `index.wasm`
 chiqadi. Brauzer `file://` dan `.wasm` ni yuklamaydi, shuning uchun lokal server kerak:
 
 ```bash
 python3 -m http.server 8000
-# brauzerda: http://localhost:8000/calculator.html
+# brauzerda: http://localhost:8000/
 ```
 
 ## Terminalda sinash (CLI)
